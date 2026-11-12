@@ -105,7 +105,7 @@ export default function GoogleMapView(props: MapViewProps) {
         content.innerHTML = html;
         const mk = new google.maps.marker.AdvancedMarkerElement({ map, position: gl(m.pos), content, gmpDraggable: !!m.draggable, title: m.title ?? m.label ?? "", zIndex: m.kind.startsWith("waypoint") || m.kind === "flag" ? 1000 : m.kind === "cursor" ? 2000 : 1 });
         const id = m.id;
-        mk.addListener("click", () => cb.current.onMarkerClick(id));
+        mk.addEventListener("gmp-click", () => cb.current.onMarkerClick(id));
         mk.addListener("dragend", () => {
           const p = mk.position as google.maps.LatLngLiteral | google.maps.LatLng | null;
           if (!p) return;
