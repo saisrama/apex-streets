@@ -29,7 +29,7 @@ interface Ref {
   pitLaneLengthM: number | null;
   pitSpeedKph: number;
   garages: number;
-  geometry: { type: "waypoints"; waypoints: LngLat[]; direction: "cw" | "ccw" } | { type: "raceway"; bbox: [number, number, number, number]; direction: "cw" | "ccw" };
+  geometry: { type: "waypoints"; waypoints: LngLat[]; direction: "cw" | "ccw"; links?: LngLat[][] } | { type: "raceway"; bbox: [number, number, number, number]; direction: "cw" | "ccw" };
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -120,6 +120,17 @@ async function buildCircuit(ref: Ref): Promise<{ centerline: LngLat[]; features?
   if (ref.geometry.type === "waypoints") {
     const b = bboxOf(ref.geometry.waypoints, 0.006);
     const roads = parseOverpass(await overpass(`${ref.id}-roads`, roadsQuery(b)));
+    // dedicated circuit roads (pit straights, paddock roads) often exist only as highway=raceway
+    try {
+      const rq = `[out:json][timeout:90];way["highway"="raceway"](${b.s},${b.w},${b.n},${b.e});out geom;`;
+      const rw = parseOverpass(await overpass(`${ref.id}-raceway`, rq, 3)).ways;
+      roads.ways.push(...rw.filter((w) => !["pit_lane", "pitlane"].includes(w.tags.raceway ?? "") && !/pit/i.test(`${w.tags.name ?? ""} ${w.tags["name:en"] ?? ""}`)));
+    } catch {
+      note += "no raceway ways; ";
+    }
+    // documented patches for OSM topology gaps (see real_circuits.yaml `links`)
+    (ref.geometry.links ?? []).forEach((l, i) => roads.ways.push({ id: -1 - i, tags: { highway: "unclassified", note: "calibration link" }, geometry: l }));
+    if (ref.geometry.links?.length) note += `${ref.geometry.links.length} OSM gap link(s); `;
     const g = new RoadGraph();
     g.addWays(roads.ways);
     const r = g.route(ref.geometry.waypoints, { closeLoop: true });

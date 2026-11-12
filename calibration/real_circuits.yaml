@@ -6,6 +6,7 @@
 # geometry source:
 #   waypoints: hand-placed clicks routed over OSM roads (like a user would draw it)
 #   raceway:   OSM highway=raceway ways in `bbox` chained into a loop (pit lanes excluded)
+# Waypoint circuits also route over any highway=raceway ways in the area (pit straights etc.)
 
 circuits:
   - id: monaco
@@ -49,7 +50,30 @@ circuits:
     pitLaneLengthM: null
     pitSpeedKph: 80
     garages: 10
-    geometry: { type: raceway, bbox: [49.82, 40.355, 49.86, 40.375], direction: ccw }
+    # Neftchilar Ave (S/F) > Azadliq Sq > Uzeyir Hajibeyli > Bulbul > Neftchilar westbound > castle (Istiglaliyyat) > Azneft Sq > Neftchilar
+    geometry:
+      type: waypoints
+      direction: ccw
+      waypoints:
+        - [49.8475, 40.37083]
+        - [49.85291, 40.37259]
+        - [49.85517, 40.37345]
+        - [49.855, 40.37379]
+        - [49.85196, 40.37471]
+        - [49.84748, 40.37325]
+        - [49.84502, 40.37135]
+        - [49.84115, 40.36872]
+        - [49.83881, 40.36735]
+        - [49.83828, 40.36707]
+        - [49.83563, 40.3694]
+        - [49.83469, 40.36915]
+        - [49.83176, 40.36795]
+        - [49.83094, 40.36612]
+        - [49.83106, 40.36404]
+        - [49.83483, 40.36256]
+        - [49.83597, 40.36413]
+        - [49.83907, 40.36737]
+        - [49.8419, 40.36898]
 
   - id: singapore
     name: Singapore (Marina Bay)
@@ -60,7 +84,29 @@ circuits:
     pitLaneLengthM: null
     pitSpeedKph: 80          # raised from 60
     garages: 10
-    geometry: { type: raceway, bbox: [103.852, 1.282, 103.866, 1.297], direction: ccw }
+    # pit straight (raceway) > Republic Blvd > Raffles Blvd > Nicoll Hwy > Stamford Rd > St Andrew's Rd > Anderson Bridge > Esplanade Bridge > Raffles Ave
+    geometry:
+      type: waypoints
+      direction: ccw
+      waypoints:
+        - [103.86059, 1.28958]
+        - [103.86194, 1.28879]
+        - [103.86397, 1.28868]
+        - [103.86421, 1.29169]
+        - [103.86341, 1.29436]
+        - [103.86239, 1.29454]
+        - [103.85651, 1.29278]
+        - [103.85487, 1.29145]
+        - [103.85204, 1.29359]
+        - [103.85233, 1.29073]
+        - [103.85241, 1.28834]
+        - [103.85271, 1.28741]
+        - [103.8533, 1.28707]
+        - [103.8545, 1.28956]
+        - [103.85699, 1.28979]
+      links:  # patches for OSM topology gaps (pedestrian bridge not joined to the roads)
+        - [[103.85241, 1.28834], [103.85249, 1.2881]]
+        - [[103.85318, 1.28703], [103.8533, 1.28707]]
 
   - id: jeddah
     name: Jeddah
@@ -82,7 +128,23 @@ circuits:
     pitLaneLengthM: null
     pitSpeedKph: 80
     garages: 10
-    geometry: { type: raceway, bbox: [-115.18, 36.105, -115.15, 36.13], direction: ccw }
+    # approximation: Strip > Harmon > Koval > Flamingo > Howard Hughes Pkwy > Sands (Sphere) > Strip; the real paddock section is private land
+    geometry:
+      type: waypoints
+      direction: ccw
+      waypoints:
+        - [-115.17132, 36.12261]
+        - [-115.17299, 36.11594]
+        - [-115.1728, 36.10992]
+        - [-115.16785, 36.10795]
+        - [-115.16381, 36.10809]
+        - [-115.1641, 36.113]
+        - [-115.15899, 36.11445]
+        - [-115.15769, 36.11708]
+        - [-115.15726, 36.11939]
+        - [-115.1578, 36.12119]
+        - [-115.15953, 36.12221]
+        - [-115.16798, 36.12533]
 
   - id: miami
     name: Miami
@@ -104,4 +166,20 @@ circuits:
     pitLaneLengthM: null
     pitSpeedKph: 80          # raised from 60
     garages: 10
-    geometry: { type: raceway, bbox: [144.96, -37.86, 144.98, -37.83], direction: cw }
+    # Aughtie Drive > Albert Road Drive > Lakeside Drive around the lake
+    geometry:
+      type: waypoints
+      direction: cw
+      waypoints:
+        - [144.97277, -37.85288]
+        - [144.96608, -37.84742]
+        - [144.965, -37.84547]
+        - [144.96291, -37.8419]
+        - [144.96369, -37.84026]
+        - [144.96656, -37.8385]
+        - [144.96896, -37.8385]
+        - [144.97148, -37.84241]
+        - [144.97413, -37.84809]
+        - [144.97777, -37.8507]
+        - [144.97856, -37.8529]
+        - [144.97549, -37.85375]

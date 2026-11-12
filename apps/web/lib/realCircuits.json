@@ -16,32 +16,32 @@
   },
   {
     "name": "Baku",
-    "total": 43.6,
-    "grade": "D",
-    "verdict": "Not feasible",
+    "total": 75.4,
+    "grade": "B",
+    "verdict": "Possible with major works",
     "subscores": {
-      "racing": 20,
-      "challenge": 14.7,
+      "racing": 76.9,
+      "challenge": 63.3,
       "spectacle": 100,
-      "safety": 74,
-      "feasibility": 36,
-      "pitStart": 0,
-      "spectators": 88.6
+      "safety": 61.6,
+      "feasibility": 59.8,
+      "pitStart": 97.3,
+      "spectators": 72.8
     }
   },
   {
     "name": "Singapore (Marina Bay)",
-    "total": 62.2,
+    "total": 61.9,
     "grade": "C",
-    "verdict": "Not feasible",
+    "verdict": "Possible with major works",
     "subscores": {
-      "racing": 62.6,
-      "challenge": 24,
-      "spectacle": 20.5,
-      "safety": 75.7,
-      "feasibility": 62.5,
-      "pitStart": 95.1,
-      "spectators": 91.9
+      "racing": 80.7,
+      "challenge": 57.8,
+      "spectacle": 13.1,
+      "safety": 71.4,
+      "feasibility": 36.6,
+      "pitStart": 81.5,
+      "spectators": 78.3
     }
   },
   {
@@ -61,17 +61,17 @@
   },
   {
     "name": "Las Vegas",
-    "total": 56.1,
+    "total": 64,
     "grade": "C",
-    "verdict": "Not feasible",
+    "verdict": "Plausible",
     "subscores": {
-      "racing": 40,
-      "challenge": 14,
-      "spectacle": 49.5,
-      "safety": 75.6,
-      "feasibility": 62,
-      "pitStart": 66.9,
-      "spectators": 100
+      "racing": 72.8,
+      "challenge": 45,
+      "spectacle": 16.2,
+      "safety": 75.5,
+      "feasibility": 49.8,
+      "pitStart": 98.5,
+      "spectators": 78.8
     }
   },
   {
@@ -91,9 +91,17 @@
   },
   {
     "name": "Melbourne (Albert Park)",
-    "total": null,
-    "grade": null,
-    "verdict": null,
-    "subscores": null
+    "total": 63.8,
+    "grade": "C",
+    "verdict": "Possible with major works",
+    "subscores": {
+      "racing": 79.4,
+      "challenge": 62.5,
+      "spectacle": 12.7,
+      "safety": 74.9,
+      "feasibility": 20,
+      "pitStart": 95.8,
+      "spectators": 95
+    }
   }
 ]
