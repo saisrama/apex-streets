@@ -2,17 +2,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { defaultConfig, type AnalysisResult, type LngLat } from "@apex/shared";
 import { cumulativeTime, kph, samplePath } from "@apex/engine";
-import { loadGoogle } from "@/lib/googleMaps";
+import { GOOGLE_KEY, loadGoogle } from "@/lib/googleMaps";
 import { StreetViewCoverage } from "@/lib/providers/streetViewCoverage";
 import { fmtLap, fmtLen, fmtSpeed, type Units } from "@/lib/units";
 import { Btn } from "./ui";
 
 type Mode = "cinematic" | "onboard" | "free";
-type Phase = "init" | "resolving" | "warming" | "ready" | "failed";
+type Phase = "init" | "resolving" | "imagery" | "warming" | "ready" | "failed";
 interface Frame {
   /** index into the playback track points */
   ti: number;
   pano: string | null;
+  heading: number;
 }
 const D = defaultConfig.drive;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -35,6 +36,27 @@ function bearing(a: LngLat, b: LngLat): number {
   return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
 }
 
+/** Street View Static image for a panorama (loaded by the browser; nothing is stored). */
+const staticUrl = (pano: string, heading: number) =>
+  `https://maps.googleapis.com/maps/api/streetview?size=640x400&pano=${encodeURIComponent(pano)}&heading=${Math.round(heading)}&pitch=0&fov=100&return_error_code=true&key=${GOOGLE_KEY}`;
+
+/** Load one image; resolves true when it is fully loaded and decoded. */
+function loadImage(url: string, timeoutMs = 8000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      resolve(ok);
+    };
+    img.onload = () => (img.decode ? img.decode().then(() => finish(true), () => finish(true)) : finish(true));
+    img.onerror = () => finish(false);
+    img.src = url;
+    setTimeout(() => finish(false), timeoutMs);
+  });
+}
+
 const PANO_OPTS: google.maps.StreetViewPanoramaOptions = {
   addressControl: false,
   linksControl: false,
@@ -51,9 +73,12 @@ const PANO_OPTS: google.maps.StreetViewPanoramaOptions = {
 
 /**
  * Street View drive-through (SPEC 11).
- * 1. Resolve the panorama for every frame of the lap first, behind a loading screen.
- * 2. Play with two stacked panoramas: the next frame loads in the hidden one and is only swapped in
- *    once it has drawn, so the screen never goes black between hops.
+ * 1. Behind a loading screen: resolve the panorama for every frame of the lap, then download a
+ *    Street View image for each one. The drive only starts once the whole lap is loaded.
+ * 2. Play the preloaded images with a two-layer swap, so nothing ever shows half-loaded or black.
+ *    Free look switches to the interactive panorama.
+ * Fallback (Static API not enabled on the key): two stacked interactive panoramas, each hop only
+ * swapped in after it has had time to draw.
  */
 export default function DriveMode({ result, units, googleAvailable, onExit }: { result: AnalysisResult; units: Units; googleAvailable: boolean; onExit: () => void }) {
   const bufA = useRef<HTMLDivElement>(null);
@@ -64,7 +89,10 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
   const [phase, setPhase] = useState<Phase>(googleAvailable ? "init" : "ready");
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [frames, setFrames] = useState<Frame[]>([]);
+  /** true: play preloaded static images; false: interactive panoramas (fallback) */
+  const [staticMode, setStaticMode] = useState(true);
   const [front, setFront] = useState<0 | 1>(0);
+  const [imgSrc, setImgSrc] = useState<[string, string]>(["", ""]);
   const [playing, setPlaying] = useState(false);
   const [scale, setScale] = useState(1);
   const [mode, setMode] = useState<Mode>("cinematic");
@@ -105,7 +133,7 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
   }, [t, times]);
   const s = idx * track.ds;
 
-  // refs read by the async playback loop
+  // refs read by the async playback loops
   const idxRef = useRef(idx);
   idxRef.current = idx;
   const modeRef = useRef(mode);
@@ -115,7 +143,18 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
 
   const headingAt = (ti: number) => bearing(track.points[ti], track.points[Math.min(track.points.length - 1, ti + 2)] ?? track.points[0]);
 
-  // ---- init Street View: two stacked panoramas
+  const frameFor = (ti: number) => {
+    let lo = 0;
+    let hi = frames.length - 1;
+    while (lo < hi) {
+      const m = (lo + hi + 1) >> 1;
+      if (frames[m].ti <= ti) lo = m;
+      else hi = m - 1;
+    }
+    return lo;
+  };
+
+  // ---- init Street View (service + two interactive panoramas for free look / fallback)
   useEffect(() => {
     if (!googleAvailable) return;
     let disposed = false;
@@ -135,8 +174,8 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
     };
   }, [googleAvailable]);
 
-  /** Show a panorama in a buffer and resolve once its imagery has had time to draw. */
-  const loadInto = (p: google.maps.StreetViewPanorama, id: string, heading: number, copyPovFrom?: google.maps.StreetViewPanorama) =>
+  /** Interactive panorama: show and resolve after it has had time to draw. */
+  const loadInto = (p: google.maps.StreetViewPanorama, id: string, heading: number, settleMs: number, copyPovFrom?: google.maps.StreetViewPanorama) =>
     new Promise<void>((resolve) => {
       const pov = modeRef.current === "free" && copyPovFrom ? copyPovFrom.getPov() : { heading, pitch: modeRef.current === "onboard" ? -8 : 0 };
       if (p.getPano() === id) {
@@ -149,7 +188,7 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
         if (done) return;
         done = true;
         listener.remove();
-        setTimeout(resolve, D.panoSettleMs);
+        setTimeout(resolve, settleMs);
       };
       const listener = p.addListener("status_changed", finish);
       p.setPano(id);
@@ -159,12 +198,11 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
 
   // ---- phase 1: resolve the panorama for every frame of the lap (or pit lane)
   useEffect(() => {
-    if (!googleAvailable || !svc.current || phase === "init" || phase === "failed") return;
-    if (phase !== "resolving") return;
+    if (!googleAvailable || !svc.current || phase !== "resolving") return;
     let cancelled = false;
     (async () => {
       const lengthM = track.points.length * track.ds;
-      const stepIdx = Math.max(1, Math.round(Math.max(D.playbackStepM, lengthM / D.maxFramesPerLap) / track.ds));
+      const stepIdx = Math.max(1, Math.ceil(Math.max(D.playbackStepM, lengthM / D.maxFramesPerLap) / track.ds));
       const tis: number[] = [];
       for (let i = 0; i < track.points.length; i += stepIdx) tis.push(i);
       setProgress({ done: 0, total: tis.length });
@@ -199,20 +237,57 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
       const fr: Frame[] = [];
       tis.forEach((ti, k) => {
         const last = fr[fr.length - 1];
-        if (!last || last.pano !== ids[k] || ids[k] === null) fr.push({ ti, pano: ids[k] });
+        if (!last || last.pano !== ids[k] || ids[k] === null) fr.push({ ti, pano: ids[k], heading: headingAt(ti) });
       });
       setCapHit(hitCap);
       setFrames(fr);
+      setPhase(fr.some((f) => f.pano) ? "imagery" : "failed");
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, googleAvailable, track]);
+
+  // ---- phase 2: download a Street View image for every frame (the whole lap is loaded up front)
+  useEffect(() => {
+    if (phase !== "imagery") return;
+    let cancelled = false;
+    (async () => {
+      const withPano = frames.filter((f) => f.pano);
+      setProgress({ done: 0, total: withPano.length });
+      // probe: if the Static API is not enabled for this key, fall back to interactive panoramas
+      const probe = await loadImage(staticUrl(withPano[0].pano!, withPano[0].heading));
+      if (cancelled) return;
+      if (!probe) {
+        setStaticMode(false);
+        setPhase("warming");
+        return;
+      }
+      let next = 1;
+      let done = 1;
+      const worker = async () => {
+        while (!cancelled && next < withPano.length) {
+          const f = withPano[next++];
+          const ok = await loadImage(staticUrl(f.pano!, f.heading));
+          if (!ok) f.pano = null; // treat as a gap
+          done++;
+          if (done % 3 === 0 || done === withPano.length) setProgress({ done, total: withPano.length });
+        }
+      };
+      await Promise.all(Array.from({ length: 8 }, worker));
+      if (cancelled) return;
+      setStaticMode(true);
       setPhase("warming");
     })();
     return () => {
       cancelled = true;
     };
-  }, [phase, googleAvailable, track]);
+  }, [phase, frames]);
 
-  // ---- phase 2: draw the first frame before revealing the drive
+  // ---- phase 3: put the first frame on screen, then reveal the drive and start playing
   useEffect(() => {
-    if (phase !== "warming" || !panos.current) return;
+    if (phase !== "warming") return;
     let cancelled = false;
     (async () => {
       const first = frames.find((f) => f.pano);
@@ -220,11 +295,14 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
         setPhase("failed");
         return;
       }
-      const [a, b] = panos.current!;
-      await loadInto(a, first.pano!, headingAt(first.ti));
-      // pre-warm the second buffer with the next frame so the first hop is instant too
-      const second = frames.find((f) => f.pano && f !== first);
-      if (second) await loadInto(b, second.pano!, headingAt(second.ti));
+      if (staticMode) {
+        setImgSrc([staticUrl(first.pano!, first.heading), ""]);
+      } else if (panos.current) {
+        const [a, b] = panos.current;
+        await loadInto(a, first.pano!, first.heading, 1200);
+        const second = frames.find((f) => f.pano && f !== first);
+        if (second) await loadInto(b, second.pano!, second.heading, 1200);
+      }
       if (cancelled) return;
       frontRef.current = 0;
       setFront(0);
@@ -237,63 +315,73 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, frames]);
+  }, [phase, frames, staticMode]);
 
-  // ---- playback loop: load the next frame in the hidden buffer, swap only once it has drawn
+  // ---- playback: always swap to a frame that is already fully loaded
   useEffect(() => {
-    if (phase !== "ready" || !panos.current || frames.length === 0) return;
+    if (phase !== "ready" || frames.length === 0) return;
+    if (!staticMode && !panos.current) return;
     let cancelled = false;
-    const frameFor = (ti: number) => {
-      let lo = 0;
-      let hi = frames.length - 1;
-      while (lo < hi) {
-        const m = (lo + hi + 1) >> 1;
-        if (frames[m].ti <= ti) lo = m;
-        else hi = m - 1;
-      }
-      return lo;
-    };
     (async () => {
       while (!cancelled) {
+        if (modeRef.current === "free") {
+          await sleep(150);
+          continue;
+        }
         const target = frameFor(idxRef.current);
         if (target === shownRef.current) {
-          await sleep(60);
+          await sleep(40);
           continue;
         }
         const f = frames[target];
         if (!f.pano) {
           setNoImagery(true);
           shownRef.current = target;
-          await sleep(120);
+          await sleep(100);
           continue;
         }
         setNoImagery(false);
         const back = (1 - frontRef.current) as 0 | 1;
-        const [pa, pb] = panos.current!;
-        const backPano = back === 0 ? pa : pb;
-        const frontPano = back === 0 ? pb : pa;
         const started = performance.now();
-        await loadInto(backPano, f.pano, headingAt(f.ti), frontPano);
+        if (staticMode) {
+          const url = staticUrl(f.pano, f.heading);
+          await loadImage(url, 3000); // already cached from the preload: resolves almost instantly
+          if (cancelled) break;
+          setImgSrc((cur) => {
+            const n: [string, string] = [cur[0], cur[1]];
+            n[back] = url;
+            return n;
+          });
+          await sleep(16);
+        } else {
+          const [pa, pb] = panos.current!;
+          await loadInto(back === 0 ? pa : pb, f.pano, f.heading, 1200, back === 0 ? pb : pa);
+        }
         if (cancelled) break;
         frontRef.current = back;
         setFront(back);
         shownRef.current = target;
+        const minDwell = staticMode ? 90 : D.minDwellMs;
         const elapsed = performance.now() - started;
-        if (elapsed < D.minDwellMs) await sleep(D.minDwellMs - elapsed);
+        if (elapsed < minDwell) await sleep(minDwell - elapsed);
       }
     })();
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, frames]);
+  }, [phase, frames, staticMode]);
 
-  // re-point the visible panorama when the view mode changes
+  // free look: pause and hand the current panorama to the interactive viewer
   useEffect(() => {
-    if (phase !== "ready" || !panos.current || mode === "free") return;
+    if (phase !== "ready" || !panos.current) return;
     const f = frames[shownRef.current];
-    if (!f) return;
-    panos.current[frontRef.current].setPov({ heading: headingAt(f.ti), pitch: mode === "onboard" ? -8 : 0 });
+    if (mode === "free") {
+      setPlaying(false);
+      if (f?.pano) void loadInto(panos.current[0], f.pano, f.heading, 0);
+      return;
+    }
+    if (!staticMode && f) panos.current[frontRef.current].setPov({ heading: f.heading, pitch: mode === "onboard" ? -8 : 0 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
@@ -334,7 +422,9 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
     setT(0);
     shownRef.current = -1;
     setFrames([]);
-    if (googleAvailable && panos.current) setPhase("resolving");
+    setImgSrc(["", ""]);
+    if (mode === "free") setMode("cinematic");
+    if (googleAvailable && svc.current) setPhase("resolving");
   };
 
   // ---- HUD values
@@ -375,19 +465,32 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
   const loading = googleAvailable && !svError && phase !== "ready" && phase !== "failed";
   const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
   const streetView = googleAvailable && !svError && phase !== "failed";
+  const showImages = streetView && staticMode && mode !== "free";
+  const onboardZoom = mode === "onboard" ? "scale(1.25) translateY(6%)" : "none";
+  const stepLabel =
+    phase === "init" ? "Starting Street View" : phase === "resolving" ? `Step 1 of 2 · Finding panoramas ${progress.done}/${progress.total}` : phase === "imagery" ? `Step 2 of 2 · Loading imagery ${progress.done}/${progress.total}` : "Getting ready";
+  const barPct = phase === "resolving" ? pct / 2 : phase === "imagery" ? 50 + pct / 2 : phase === "warming" ? 100 : 0;
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black text-white" role="dialog" aria-label="Drive mode">
       <div className="relative flex-1 overflow-hidden">
-        {/* two stacked panoramas (double buffer); the hidden one keeps rendering behind */}
+        {/* interactive panoramas: free look, and the fallback when the Static API is unavailable */}
         {googleAvailable && !svError ? (
           <>
-            <div ref={bufA} className="absolute inset-0 transition-opacity duration-150" style={{ opacity: front === 0 ? 1 : 0, zIndex: front === 0 ? 2 : 1 }} />
-            <div ref={bufB} className="absolute inset-0 transition-opacity duration-150" style={{ opacity: front === 1 ? 1 : 0, zIndex: front === 1 ? 2 : 1 }} />
+            <div ref={bufA} className="absolute inset-0" style={{ opacity: showImages ? 0 : front === 0 || mode === "free" ? 1 : 0, zIndex: front === 0 || mode === "free" ? 2 : 1 }} />
+            <div ref={bufB} className="absolute inset-0" style={{ opacity: showImages || mode === "free" ? 0 : front === 1 ? 1 : 0, zIndex: front === 1 && mode !== "free" ? 2 : 1 }} />
           </>
         ) : null}
+        {/* preloaded Street View images, two layers swapped only once the next one is loaded */}
+        {showImages
+          ? ([0, 1] as const).map((k) =>
+              imgSrc[k] ? (
+                <img key={k} src={imgSrc[k]} alt="" draggable={false} className="absolute inset-0 h-full w-full select-none object-cover" style={{ opacity: front === k ? 1 : 0, zIndex: front === k ? 4 : 3, transform: onboardZoom }} />
+              ) : null,
+            )
+          : null}
         {!streetView ? (
-          <div className="absolute inset-0 z-[3] flex items-center justify-center bg-zinc-900">
+          <div className="absolute inset-0 z-[5] flex items-center justify-center bg-zinc-900">
             <div className="max-w-md p-6 text-center text-sm text-zinc-300">
               <p className="mb-2 text-base font-semibold text-white">Map-only drive</p>
               <p>{svError ? `Street View failed to load: ${svError}` : phase === "failed" ? "No Street View imagery was found along this lap." : "Street View needs a Google Maps browser key (NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY)."} The lap still plays on the minimap with the full HUD.</p>
@@ -395,20 +498,18 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
           </div>
         ) : null}
 
-        {/* loading screen: the whole lap is resolved before the drive is shown */}
+        {/* loading screen: the whole lap is loaded before the drive is shown */}
         {loading ? (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-zinc-950" role="status" aria-live="polite">
             <div className="w-full max-w-sm px-6 text-center">
               <div className="mb-1 text-lg font-bold">
                 <span className="text-[#e10600]">APEX</span> STREETS
               </div>
-              <p className="mb-4 text-sm text-zinc-400">{pitOnly ? "Loading the pit lane" : "Loading the lap"} in Street View…</p>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={phase === "warming" ? 100 : pct}>
-                <div className="h-full bg-[#e10600] transition-all" style={{ width: `${phase === "warming" ? 100 : pct}%` }} />
+              <p className="mb-4 text-sm text-zinc-400">Loading the {pitOnly ? "pit lane" : "whole lap"} in Street View…</p>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(barPct)}>
+                <div className="h-full bg-[#e10600] transition-all" style={{ width: `${barPct}%` }} />
               </div>
-              <p className="mt-2 text-xs tabular-nums text-zinc-500">
-                {phase === "init" ? "Starting Street View" : phase === "resolving" ? `Finding panoramas ${progress.done}/${progress.total}` : "Drawing the first view"}
-              </p>
+              <p className="mt-2 text-xs tabular-nums text-zinc-500">{stepLabel}</p>
               <Btn onClick={onExit} className="mt-6">
                 Cancel
               </Btn>
@@ -418,6 +519,7 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
 
         {noImagery && phase === "ready" ? <div className="absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded bg-amber-500 px-3 py-1 text-sm font-semibold text-black">No Street View imagery here: skipping the gap</div> : null}
         {capHit && phase === "ready" ? <div className="absolute left-1/2 top-12 z-10 -translate-x-1/2 rounded bg-zinc-800 px-3 py-1 text-xs">Street View lookup limit for this session reached: some of the lap is map-only.</div> : null}
+        {mode === "free" && phase === "ready" ? <div className="absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded bg-black/70 px-3 py-1 text-xs">Free look: drag to look around. Switch view back to Cinematic to keep driving.</div> : null}
 
         {/* HUD */}
         {!loading ? (
@@ -446,13 +548,14 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
               {mm.pitD ? <path d={mm.pitD} fill="none" stroke={inPit || pitOnly ? "#60a5fa" : "#1d4ed8"} strokeWidth={inPit || pitOnly ? 3 : 1.5} /> : null}
               <circle cx={pos[0]} cy={pos[1]} r={4} fill="#e10600" stroke="#fff" />
             </svg>
+            {showImages ? <div className="absolute bottom-1 left-1/2 z-10 -translate-x-1/2 text-[10px] text-white/70">Imagery © Google</div> : null}
           </>
         ) : null}
       </div>
 
       {/* controls */}
       <div className="z-30 flex flex-wrap items-center gap-2 border-t border-zinc-800 bg-zinc-950 p-2 text-sm">
-        <Btn primary onClick={() => setPlaying((p) => !p)} disabled={loading}>
+        <Btn primary onClick={() => setPlaying((p) => !p)} disabled={loading || mode === "free"}>
           {playing ? "Pause" : "Play"}
         </Btn>
         <Btn onClick={() => setT(0)} disabled={loading} title="Back to the start line">
@@ -471,7 +574,7 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
         </label>
         <label className="flex items-center gap-1">
           View
-          <select className="rounded bg-zinc-800 px-1 py-1" value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
+          <select className="rounded bg-zinc-800 px-1 py-1" value={mode} onChange={(e) => setMode(e.target.value as Mode)} disabled={loading}>
             <option value="cinematic">Cinematic</option>
             <option value="onboard">Onboard</option>
             <option value="free">Free look</option>
@@ -503,7 +606,12 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
             {pitOnly ? "Drive the lap" : "Drive the pit lane"}
           </Btn>
         ) : null}
-        {coverage !== null ? <span className="text-xs text-zinc-400">Imagery {Math.round(coverage * 100)}% of {pitOnly ? "pit lane" : "lap"}</span> : null}
+        {coverage !== null ? (
+          <span className="text-xs text-zinc-400">
+            Imagery {Math.round(coverage * 100)}% of {pitOnly ? "pit lane" : "lap"}
+            {phase === "ready" && !staticMode ? " · interactive mode" : ""}
+          </span>
+        ) : null}
         <span className="text-xs text-zinc-500">
           Lookups {StreetViewCoverage.lookups}/{D.sessionLookupCap}
         </span>
