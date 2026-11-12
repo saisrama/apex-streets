@@ -111,6 +111,22 @@ describe("synthetic feasibility worlds (SPEC 13.2)", () => {
     }
   });
 
+  it("flags an out-and-back spur but not a genuine tight hairpin", () => {
+    // spur: go 120 m up a side street from the middle of the bottom straight and come back
+    const spurred = circuit.slice();
+    const mid = spurred.findIndex(([x, y]) => x >= 0 && y < -150);
+    const [x0, y0] = spurred[mid];
+    const spur: [number, number][] = [];
+    for (let d = 5; d <= 120; d += 5) spur.push([x0, y0 - d]);
+    for (let d = 115; d >= 5; d -= 5) spur.push([x0 + 0.5, y0 - d]);
+    spurred.splice(mid + 1, 0, ...spur);
+    const r = analyse({ centerline: spurred.map(ll), closed: true });
+    expect(r.checks.some((c) => c.id === "road.uTurn")).toBe(true);
+    // a 12 m radius 180 degree hairpin (Grand Hotel-like) is not a spur
+    const hp = analyse({ centerline: roundedRectXY(1400, 24, 12).map(ll), closed: true });
+    expect(hp.checks.some((c) => c.id === "road.uTurn")).toBe(false);
+  });
+
   it("user width override changes the result instantly", () => {
     const narrow = boulevardWorld(circuit, { width: "9" });
     const r1 = analyse(base(narrow));

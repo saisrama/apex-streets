@@ -30,10 +30,16 @@ config is too strict. Fix the rule, not the circuit, and log the change here.
 2. **`layer` counts as grade separation for self-crossings** (`road.selfCrossing`). Jeddah's OSM
    ways cross with `layer=-1` and no `tunnel`/`bridge` tag. Any non-zero `layer` on either side of
    a crossing is now treated as grade-separated (amber, not a hard fail).
-3. **U-turn check added** (`road.uTurn`). Calibrating Monaco showed that a waypoint on a dead end
-   makes the router go out and back. That doubled the turn count and created "hairpins" of under
-   15 m radius. Any turn of 160 degrees or more on a radius under 15 m is now flagged red, telling
-   the user to move the waypoint.
+3. **Out-and-back spur check added** (`road.uTurn`). Calibrating Monaco showed that a waypoint on a
+   dead end makes the router go out and back, which doubled the turn count. A first version flagged
+   any turn of 160 degrees or more under 15 m radius, but that wrongly flagged Monaco's real Grand
+   Hotel hairpin. The check is now geometric: the path 30 m before and after the apex comes within
+   6 m of itself. Spurs do that; a real hairpin stays a diameter apart.
+5. **Only explicit `width` tags hard-fail.** With full corridor data, Monaco hard-failed on widths
+   derived from `lanes x 3.5 m` (Boulevard Albert 1er, Avenue d'Ostende, Boulevard Louis II at
+   "7 m"). Lane counts ignore parking lanes and the opposite carriageway, so lane-derived widths are
+   now treated as estimates. They stay red, but only a tagged `width` (or a user override) under
+   8 m is a hard fail.
 4. **Corridor data uses bbox queries.** The spec's `around:R,polyline` Overpass filter returned
    empty results on the public servers, so every feasibility check silently ran without buildings.
    Queries are now tile-aligned bboxes clipped to R locally (`clipToCorridor`). See SPEC-DEVIATION
@@ -41,19 +47,23 @@ config is too strict. Fix the rule, not the circuit, and log the change here.
 
 ## Results (latest run)
 
-See `results.json` for full numbers. Earlier runs, before the corridor fix:
+With full corridor and paddock data (2026-11-12; see `results.json` for every number):
 
-| Circuit | Length (calc / official) | Turns | Lap (calc / pole) | Notes |
-|---|---|---|---|---|
-| Monaco | 3,275 / 3,337 m (−1.9%) ✓ | 17 / 19 ✓ | 67.4 / 70.3 s (−4.1%) ✓ | score 64: pit/paddock sub-score low (temporary build, short straight) |
-| Miami | 5,410 / 5,412 m (−0.04%) ✓ | 16 / 19 ✓ | 88.5 / 87.2 s (+1.4%) ✓ | score 74.5, Plausible ✓ |
-| Jeddah | 6,132 / 6,174 m (−0.7%) ✓ | 24 / 27 ✓ | 94.6 / 87.5 s (+8.2%) ✗ | the self-crossing hard fail is fixed by rule 2; the lap is slow, see below |
-| Baku, Singapore, Las Vegas | incomplete raceway loops | | | need waypoints |
-| Melbourne | no data | | | needs waypoints |
+| Circuit | Length (calc / official) | Turns | Lap (calc / pole) | Score | Verdict |
+|---|---|---|---|---|---|
+| Monaco | 3,275 / 3,337 m (−1.9%) ✓ | 17 / 19 ✓ | 67.4 / 70.3 s (−4.1%) ✓ | 50.4 ✗ | Possible with major works ✓ (not "Not feasible") |
+| Miami | 5,410 / 5,412 m (−0.04%) ✓ | 16 / 19 ✓ | 88.5 / 87.2 s (+1.4%) ✓ | 75.2 ✓ | Plausible ✓ |
+| Jeddah | 6,189 / 6,174 m (+0.2%) ✓ | 24 / 27 ✓ | 95.6 / 87.5 s (+9.3%) ✗ | 81.5 ✓ | Plausible ✓ |
+| Baku, Singapore, Las Vegas | incomplete raceway loops | | | | need waypoints |
+| Melbourne | no data | | | | needs waypoints |
+
+Monaco is the hardest case, which is expected: the spec itself calls its pit and paddock a "legacy
+exception". It scores lowest on safety (37: walls at the line, short run-off), feasibility (40:
+narrow estimated widths) and pit and start (23: a 120 m start straight, no room beside the track).
 
 ## Open tuning items ([ASSUMPTION] values)
 
-- **Jeddah lap +8%.** Its long flat-out curves are limited by the smoothed curvature of OSM
+- **Jeddah lap +9%.** Its long flat-out curves are limited by the smoothed curvature of OSM
   polylines. Candidates: a higher `mu` or `clA`, or less curvature smoothing on long arcs.
 - **Monaco pit/paddock sub-score (~46).** The real paddock is a temporary build (Monaco model). That
   template's penalty plus the 35-point "no site found" paddock score pulls Monaco under the

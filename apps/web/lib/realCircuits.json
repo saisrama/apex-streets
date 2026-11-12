@@ -1,92 +1,92 @@
 [
   {
     "name": "Monaco",
-    "total": 64,
-    "grade": "C",
+    "total": 50.4,
+    "grade": "D",
     "verdict": "Possible with major works",
     "subscores": {
-      "racing": 53.6,
-      "challenge": 75,
-      "spectacle": 40,
-      "safety": 78.1,
-      "feasibility": 80.3,
-      "pitStart": 45.9,
-      "spectators": 83.3
+      "racing": 43.4,
+      "challenge": 66.2,
+      "spectacle": 100,
+      "safety": 37,
+      "feasibility": 40.4,
+      "pitStart": 23.4,
+      "spectators": 66.7
     }
   },
   {
     "name": "Baku",
-    "total": 62.6,
-    "grade": "C",
+    "total": 43.6,
+    "grade": "D",
     "verdict": "Not feasible",
     "subscores": {
-      "racing": 54.9,
-      "challenge": 32.5,
-      "spectacle": 40,
-      "safety": 73.6,
-      "feasibility": 80.5,
-      "pitStart": 76,
-      "spectators": 83.3
+      "racing": 20,
+      "challenge": 14.7,
+      "spectacle": 100,
+      "safety": 74,
+      "feasibility": 36,
+      "pitStart": 0,
+      "spectators": 88.6
     }
   },
   {
     "name": "Singapore (Marina Bay)",
-    "total": 64.5,
+    "total": 62.2,
     "grade": "C",
     "verdict": "Not feasible",
     "subscores": {
       "racing": 62.6,
-      "challenge": 35,
-      "spectacle": 40,
+      "challenge": 24,
+      "spectacle": 20.5,
       "safety": 75.7,
-      "feasibility": 77.3,
-      "pitStart": 76,
-      "spectators": 83.3
+      "feasibility": 62.5,
+      "pitStart": 95.1,
+      "spectators": 91.9
     }
   },
   {
     "name": "Jeddah",
-    "total": 65.1,
-    "grade": "C",
-    "verdict": "Not feasible",
+    "total": 81.5,
+    "grade": "B",
+    "verdict": "Plausible",
     "subscores": {
-      "racing": 62.2,
-      "challenge": 70,
-      "spectacle": 40,
-      "safety": 79.5,
-      "feasibility": 63.7,
-      "pitStart": 59.7,
-      "spectators": 83.3
+      "racing": 69.6,
+      "challenge": 57.7,
+      "spectacle": 100,
+      "safety": 78.3,
+      "feasibility": 100,
+      "pitStart": 79.6,
+      "spectators": 100
     }
   },
   {
     "name": "Las Vegas",
-    "total": 53.8,
-    "grade": "D",
+    "total": 56.1,
+    "grade": "C",
     "verdict": "Not feasible",
     "subscores": {
       "racing": 40,
-      "challenge": 25,
-      "spectacle": 40,
+      "challenge": 14,
+      "spectacle": 49.5,
       "safety": 75.6,
-      "feasibility": 74,
-      "pitStart": 47.1,
-      "spectators": 83.3
+      "feasibility": 62,
+      "pitStart": 66.9,
+      "spectators": 100
     }
   },
   {
     "name": "Miami",
-    "total": 74.5,
+    "total": 75.2,
     "grade": "B",
     "verdict": "Plausible",
     "subscores": {
       "racing": 75.1,
-      "challenge": 75,
-      "spectacle": 40,
-      "safety": 79.7,
-      "feasibility": 89.2,
-      "pitStart": 76,
-      "spectators": 83.3
+      "challenge": 62.6,
+      "spectacle": 12.3,
+      "safety": 78,
+      "feasibility": 100,
+      "pitStart": 97.8,
+      "spectators": 100
     }
   },
   {

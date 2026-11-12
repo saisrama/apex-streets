@@ -50,8 +50,9 @@ export function roadChecks(ctx: FeasCtx, samples: RawSample[], trackIdx: Segment
         }),
       );
     }
-    // hard fail: measured width under 8 m. SPEC-DEVIATION: low-confidence estimates never hard-fail (calibration/NOTES.md).
-    const narrow = samples.filter((x) => x.width.m < cfg.circuit.hardFailWidthM && x.width.confidence !== "low");
+    // hard fail: measured width under 8 m. SPEC-DEVIATION: only an explicit width tag (or user override)
+    // hard-fails; class defaults and lanes x 3.5 m are estimates (calibration/NOTES.md: Monaco).
+    const narrow = samples.filter((x) => x.width.m < cfg.circuit.hardFailWidthM && x.width.confidence === "high");
     if (narrow.length) {
       checks.push(
         mkCheck("road.width.min", "road", "red", ranges((x) => narrow.includes(x)), `Tagged width under ${cfg.circuit.hardFailWidthM} m: an F1 car cannot race here.`, "high", "OSM width tag", {
@@ -184,10 +185,17 @@ export function roadChecks(ctx: FeasCtx, samples: RawSample[], trackIdx: Segment
       checks.push(mkCheck("road.tightBend", "road", "red", [[c.entryS, c.exitS]], `${c.name}: radius ${fmt(c.minRadiusM, 1)} m is under ${cfg.car.minTurnRadiusM} m; an F1 car cannot physically turn.`, "medium", "derived"));
     }
   }
-  // a near-180 degree turn on a tiny radius usually means the route doubles back on itself
+  // out-and-back spur: the path 30 m before and after the apex nearly coincides. A real hairpin
+  // (even Monaco's Grand Hotel) stays at least its diameter apart.
+  const k30 = Math.round(30 / t.ds);
   for (const c of geo.corners) {
-    if (c.headingChangeDeg >= 160 && c.minRadiusM < 15) {
-      checks.push(mkCheck("road.uTurn", "road", "red", [[c.entryS, c.exitS]], `${c.name}: a ${Math.round(c.headingChangeDeg)} deg turn on a ${fmt(c.minRadiusM)} m radius. The route probably doubles back (a waypoint on a dead end or the wrong carriageway): move that waypoint.`, "medium", "derived"));
+    if (c.headingChangeDeg < 150) continue;
+    const ai = Math.round(c.apexS / t.ds);
+    const a = t.raw[(((ai - k30) % t.n) + t.n) % t.n];
+    const b = t.raw[(ai + k30) % t.n];
+    const gap = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (gap < 6) {
+      checks.push(mkCheck("road.uTurn", "road", "red", [[c.entryS, c.exitS]], `${c.name}: the route goes out and back on the same road (a waypoint on a dead end or the wrong carriageway). Move that waypoint.`, "medium", "derived"));
     }
   }
   if (world.hasData) {

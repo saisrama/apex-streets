@@ -140,9 +140,13 @@ async function buildCircuit(ref: Ref): Promise<{ centerline: LngLat[]; features?
     const corr = clipToCorridor(parseOverpass(await overpass(`${ref.id}-corridor`, corridorQuery(centerline, 120), 4)), centerline, 120);
     features = { ways: [...features.ways, ...corr.ways], nodes: corr.nodes };
     if (corr.ways.length === 0) note += "corridor query returned no features; ";
+  } catch {
+    note += "no corridor features (Overpass unavailable), road tags only; ";
+  }
+  try {
     paddock = clipToCorridor(parseOverpass(await overpass(`${ref.id}-paddock`, paddockQuery(centerline, 400), 4)), centerline, 400);
   } catch {
-    note += "no corridor/paddock features (Overpass unavailable), road tags only; ";
+    note += "no paddock features (Overpass unavailable); ";
   }
   return { centerline, features, paddock, note };
 }
