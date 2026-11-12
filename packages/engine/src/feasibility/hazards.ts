@@ -183,6 +183,12 @@ export function roadChecks(ctx: FeasCtx, samples: RawSample[], trackIdx: Segment
       checks.push(mkCheck("road.tightBend", "road", "red", [[c.entryS, c.exitS]], `${c.name}: radius ${fmt(c.minRadiusM, 1)} m is under ${cfg.car.minTurnRadiusM} m; an F1 car cannot physically turn.`, "medium", "derived"));
     }
   }
+  // a near-180 degree turn on a tiny radius usually means the route doubles back on itself
+  for (const c of geo.corners) {
+    if (c.headingChangeDeg >= 160 && c.minRadiusM < 15) {
+      checks.push(mkCheck("road.uTurn", "road", "red", [[c.entryS, c.exitS]], `${c.name}: a ${Math.round(c.headingChangeDeg)} deg turn on a ${fmt(c.minRadiusM)} m radius. The route probably doubles back (a waypoint on a dead end or the wrong carriageway): move that waypoint.`, "medium", "derived"));
+    }
+  }
   if (world.hasData) {
     for (const c of geo.corners.filter((x) => x.class === "hairpin")) {
       const near = samples.reduce((b, y) => (Math.abs(y.s - c.apexS) < Math.abs(b.s - c.apexS) ? y : b), samples[0]);

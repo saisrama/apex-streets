@@ -78,10 +78,13 @@ describe("Overpass helpers", () => {
   it("merges tiles into row bboxes", () => {
     const b = tilesToBBoxes([[0, 0], [1, 0], [2, 0], [5, 0], [0, 1]], 0.01);
     expect(b.length).toBe(3);
+    // a full 3x3 block collapses into one rectangle
+    const sq = tilesToBBoxes([0, 1, 2].flatMap((x) => [0, 1, 2].map((y) => [x, y] as [number, number])), 0.01);
+    expect(sq.length).toBe(1);
   });
   it("corridor query uses around with lat,lon order", () => {
     const q = corridorQuery([[2, 1], [2.001, 1.001]], 120);
     expect(q).toContain("around:120,1.000000,2.000000");
-    expect(q).toContain('node(around:120');
+    expect(q).toContain('node["railway"="level_crossing"](around:120');
   });
 });

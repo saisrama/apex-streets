@@ -53,7 +53,6 @@ export default function GoogleMapView(props: MapViewProps) {
       layers.current = { lines: new Map(), polys: new Map(), markers: new Map() };
       mapRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function sync() {
@@ -82,7 +81,7 @@ export default function GoogleMapView(props: MapViewProps) {
         lay.lines.set(ln.id, pl);
       } else pl.setOptions(opts);
     }
-    for (const [id, pl] of lay.lines) if (!seenL.has(id)) (pl.setMap(null), lay.lines.delete(id));
+    for (const [id, pl] of lay.lines) if (!seenL.has(id)) { pl.setMap(null); lay.lines.delete(id); }
 
     const seenP = new Set<string>();
     for (const pg of polygons) {
@@ -94,7 +93,7 @@ export default function GoogleMapView(props: MapViewProps) {
         lay.polys.set(pg.id, p);
       } else p.setOptions(opts);
     }
-    for (const [id, p] of lay.polys) if (!seenP.has(id)) (p.setMap(null), lay.polys.delete(id));
+    for (const [id, p] of lay.polys) if (!seenP.has(id)) { p.setMap(null); lay.polys.delete(id); }
 
     const seenM = new Set<string>();
     for (const m of markers) {
@@ -124,7 +123,7 @@ export default function GoogleMapView(props: MapViewProps) {
         }
       }
     }
-    for (const [id, { m }] of lay.markers) if (!seenM.has(id)) ((m.map = null), lay.markers.delete(id));
+    for (const [id, { m }] of lay.markers) if (!seenM.has(id)) { m.map = null; lay.markers.delete(id); }
   }
 
   useEffect(() => {

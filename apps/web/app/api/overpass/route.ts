@@ -4,10 +4,10 @@ import { corridorQuery, paddockQuery, parseOverpass, roadsQuery, type OverpassRe
 import { clientIp, LruCache, rateLimit } from "@/lib/server/cache";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 90;
 
 const OVERPASS = process.env.OVERPASS_URL || "https://overpass-api.de/api/interpreter";
-const MIRRORS = [OVERPASS, "https://overpass.kumi.systems/api/interpreter"].filter((v, i, a) => a.indexOf(v) === i);
+const MIRRORS = [OVERPASS, "https://overpass.private.coffee/api/interpreter"].filter((v, i, a) => a.indexOf(v) === i);
 const cache = new LruCache<unknown>(300, 6 * 3600_000);
 
 async function runOverpass(query: string): Promise<OverpassResponse> {
@@ -16,9 +16,9 @@ async function runOverpass(query: string): Promise<OverpassResponse> {
     try {
       const res = await fetch(url, {
         method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "ApexStreets/0.1 (street-circuit planner)" },
+        headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "ApexStreets/0.1 (street-circuit planner)", accept: "application/json" },
         body: "data=" + encodeURIComponent(query),
-        signal: AbortSignal.timeout(55_000),
+        signal: AbortSignal.timeout(url === OVERPASS ? 50_000 : 25_000),
       });
       if (res.ok) return (await res.json()) as OverpassResponse;
       lastErr = new Error(`Overpass ${res.status}`);

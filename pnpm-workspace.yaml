@@ -1,5 +1,6 @@
 packages:
   - apps/*
   - packages/*
+  - calibration
 allowBuilds:
   esbuild: true

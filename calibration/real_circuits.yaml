@@ -1,0 +1,107 @@
+# Reference data for calibration (SPEC 13.3).
+# Official figures are from public F1 / FIA material as best known; fields marked `null` are not
+# verified and must be filled from primary sources before relying on them. Lap times are recent pole
+# times (qualifying) in seconds.
+#
+# geometry source:
+#   waypoints: hand-placed clicks routed over OSM roads (like a user would draw it)
+#   raceway:   OSM highway=raceway ways in `bbox` chained into a loop (pit lanes excluded)
+
+circuits:
+  - id: monaco
+    name: Monaco
+    lengthM: 3337
+    turns: 19
+    longestStraightM: null
+    poleLapS: 70.27          # 2024 pole 1:10.270
+    pitLaneLengthM: null
+    pitSpeedKph: 60
+    garages: 10
+    geometry:
+      type: waypoints
+      direction: cw
+      waypoints:
+        - [7.42136, 43.73540]
+        - [7.42166, 43.73682]
+        - [7.42401, 43.73735]
+        - [7.42643, 43.73788]
+        - [7.42771, 43.73898]
+        - [7.42730, 43.73960]
+        - [7.42800, 43.74030]
+        - [7.43036, 43.74089]
+        - [7.42988, 43.73912]
+        - [7.42870, 43.73810]
+        - [7.42582, 43.73727]
+        - [7.42303, 43.73686]
+        - [7.42180, 43.73600]
+        - [7.42223, 43.73501]
+        - [7.42241, 43.73400]
+        - [7.42330, 43.73282]
+        - [7.42262, 43.73255]
+        - [7.42190, 43.73330]
+
+  - id: baku
+    name: Baku
+    lengthM: 6003
+    turns: 20
+    longestStraightM: 2200
+    poleLapS: 101.37         # 2024 pole 1:41.365
+    pitLaneLengthM: null
+    pitSpeedKph: 80
+    garages: 10
+    geometry: { type: raceway, bbox: [49.82, 40.355, 49.86, 40.375], direction: ccw }
+
+  - id: singapore
+    name: Singapore (Marina Bay)
+    lengthM: 4940
+    turns: 19
+    longestStraightM: null
+    poleLapS: 89.53          # 2024 pole 1:29.525
+    pitLaneLengthM: null
+    pitSpeedKph: 80          # raised from 60
+    garages: 10
+    geometry: { type: raceway, bbox: [103.852, 1.282, 103.866, 1.297], direction: ccw }
+
+  - id: jeddah
+    name: Jeddah
+    lengthM: 6174
+    turns: 27
+    longestStraightM: null
+    poleLapS: 87.47          # 2024 pole 1:27.472
+    pitLaneLengthM: null
+    pitSpeedKph: 80
+    garages: 10
+    geometry: { type: raceway, bbox: [39.09, 21.60, 39.115, 21.645], direction: ccw }
+
+  - id: las-vegas
+    name: Las Vegas
+    lengthM: 6201
+    turns: 17
+    longestStraightM: 1900
+    poleLapS: 92.31          # 2024 pole 1:32.312
+    pitLaneLengthM: null
+    pitSpeedKph: 80
+    garages: 10
+    geometry: { type: raceway, bbox: [-115.18, 36.105, -115.15, 36.13], direction: ccw }
+
+  - id: miami
+    name: Miami
+    lengthM: 5412
+    turns: 19
+    longestStraightM: 1280
+    poleLapS: 87.24          # 2024 pole 1:27.241
+    pitLaneLengthM: null
+    pitSpeedKph: 80
+    garages: 10
+    geometry: { type: raceway, bbox: [-80.245, 25.952, -80.23, 25.963], direction: ccw }
+
+  - id: melbourne
+    name: Melbourne (Albert Park)
+    lengthM: 5278
+    turns: 14
+    longestStraightM: null
+    poleLapS: 75.92          # 2024 pole 1:15.915
+    pitLaneLengthM: null
+    pitSpeedKph: 80          # raised from 60
+    garages: 10
+    geometry: { type: raceway, bbox: [144.96, -37.86, 144.98, -37.83], direction: cw }

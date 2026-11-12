@@ -3,7 +3,7 @@ import { fmt, mkCheck } from "../feasibility/checks";
 import type { FeasCtx, RawSample } from "../feasibility/corridor";
 import { brakingStart } from "../feasibility/runoff";
 import type { SegmentIndex } from "../geo/spatial";
-import { frame, forwardDist, indexOf, offsetPolyline, type Track } from "../track/track";
+import { frame, forwardDist, indexOf, offsetPolyline } from "../track/track";
 import { candidateSpans, CORNER_EXIT_EXTENSION_M, inSpan } from "./candidates";
 import { gridCheck } from "./grid";
 import { findPaddockSites } from "./paddock";

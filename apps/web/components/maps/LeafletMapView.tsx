@@ -42,7 +42,6 @@ export default function LeafletMapView(props: MapViewProps) {
       mapRef.current = null;
       layers.current = { lines: new Map(), polys: new Map(), markers: new Map() };
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function sync() {
@@ -71,7 +70,7 @@ export default function LeafletMapView(props: MapViewProps) {
         pl.setStyle(opts);
       }
     }
-    for (const [id, pl] of lay.lines) if (!seenL.has(id)) (pl.remove(), lay.lines.delete(id));
+    for (const [id, pl] of lay.lines) if (!seenL.has(id)) { pl.remove(); lay.lines.delete(id); }
 
     const seenP = new Set<string>();
     for (const pg of polygons) {
@@ -86,7 +85,7 @@ export default function LeafletMapView(props: MapViewProps) {
         p.setStyle(opts);
       }
     }
-    for (const [id, p] of lay.polys) if (!seenP.has(id)) (p.remove(), lay.polys.delete(id));
+    for (const [id, p] of lay.polys) if (!seenP.has(id)) { p.remove(); lay.polys.delete(id); }
 
     const seenM = new Set<string>();
     for (const m of markers) {
@@ -118,7 +117,7 @@ export default function LeafletMapView(props: MapViewProps) {
         else mk.dragging?.disable();
       }
     }
-    for (const [id, mk] of lay.markers) if (!seenM.has(id)) (mk.remove(), lay.markers.delete(id));
+    for (const [id, mk] of lay.markers) if (!seenM.has(id)) { mk.remove(); lay.markers.delete(id); }
   }
 
   useEffect(() => {

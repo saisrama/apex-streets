@@ -12,6 +12,7 @@ export class OsmGraphProvider implements RoadProvider {
   readonly graph = new RoadGraph();
   private loaded = new Set<string>();
   private inflight = new Map<string, Promise<void>>();
+  private ways: ParsedWay[] = [];
 
   async ensureTiles(points: LngLat[]): Promise<void> {
     if (points.length === 0) return;
@@ -39,6 +40,23 @@ export class OsmGraphProvider implements RoadProvider {
     if (!res.ok) throw new Error(`Road data request failed (${res.status})`);
     const data = (await res.json()) as { ways: ParsedWay[] };
     this.graph.addWays(data.ways);
+    this.ways.push(...data.ways);
+  }
+
+  /** Road ways (already loaded for routing) within ~150 m of a path's bbox: a fallback feature set
+   * when the corridor query is unavailable, so names, widths and surfaces still work. */
+  roadsNear(path: LngLat[]): ParsedWay[] {
+    if (!path.length) return [];
+    const pad = 0.0015;
+    const xs = path.map((p) => p[0]);
+    const ys = path.map((p) => p[1]);
+    const w = Math.min(...xs) - pad, e = Math.max(...xs) + pad, s = Math.min(...ys) - pad, n = Math.max(...ys) + pad;
+    const seen = new Set<number>();
+    return this.ways.filter((wy) => {
+      if (seen.has(wy.id)) return false;
+      seen.add(wy.id);
+      return wy.geometry.some(([x, y]) => x >= w && x <= e && y >= s && y <= n);
+    });
   }
 
   /** Every way loaded so far (passed to the engine for names, widths and surfaces). */

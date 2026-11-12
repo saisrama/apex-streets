@@ -69,8 +69,8 @@ export function decodeShareId(id: string): StoredCircuit | null {
     const b64 = id.slice(2).replace(/-/g, "+").replace(/_/g, "/");
     const pad = b64 + "===".slice((b64.length + 3) % 4);
     const json = typeof atob === "function" ? decodeURIComponent(escape(atob(pad))) : Buffer.from(pad, "base64").toString("utf8");
-    const parsed = storedCircuitSchema.safeParse({ ...JSON.parse(json), id });
-    return parsed.success ? parsed.data : null;
+    const parsed = storedCircuitSchema.safeParse({ ...JSON.parse(json), id: "" });
+    return parsed.success ? { ...parsed.data, id } : null;
   } catch {
     return null;
   }

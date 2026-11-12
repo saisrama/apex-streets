@@ -40,32 +40,36 @@ export function thinPath(path: LngLat[], maxPoints = 120): LngLat[] {
 
 const aroundList = (path: LngLat[]) => thinPath(path).map(([lng, lat]) => `${lat.toFixed(6)},${lng.toFixed(6)}`).join(",");
 
-/** Corridor query for feasibility (SPEC 4.3). */
+/**
+ * Corridor query for feasibility (SPEC 4.3).
+ * SPEC-DEVIATION: the spec writes `way(around:...)["tag"]`; the public Overpass servers reject that
+ * form for long polylines in practice, so we use the canonical `way["tag"](around:...)` order.
+ */
 export function corridorQuery(path: LngLat[], radiusM = 120): string {
   const a = `(around:${Math.round(radiusM)},${aroundList(path)})`;
   return `[out:json][timeout:60];
 (
-  way${a}["highway"];
-  way${a}["building"];
-  way${a}["railway"];
-  way${a}["barrier"];
-  way${a}["landuse"];
-  way${a}["amenity"~"parking|hospital|school|fuel|clinic"];
-  way${a}["leisure"];
-  way${a}["natural"~"water|wood|tree_row|coastline"];
-  way${a}["waterway"];
-  way${a}["tourism"];
-  way${a}["historic"];
-  node${a}["natural"="tree"];
-  node${a}["railway"="level_crossing"];
-  node${a}["traffic_calming"];
-  node${a}["highway"~"traffic_signals|crossing|bus_stop"];
-  node${a}["public_transport"];
-  node${a}["amenity"~"hospital|school|fuel|clinic"];
-  node${a}["tourism"~"attraction|viewpoint|museum"];
-  node${a}["historic"];
-  way${a}["tunnel"];
-  way${a}["bridge"];
+  way["highway"]${a};
+  way["building"]${a};
+  way["railway"]${a};
+  way["barrier"]${a};
+  way["landuse"]${a};
+  way["amenity"~"parking|hospital|school|fuel|clinic"]${a};
+  way["leisure"]${a};
+  way["natural"~"water|wood|tree_row|coastline"]${a};
+  way["waterway"]${a};
+  way["tourism"]${a};
+  way["historic"]${a};
+  node["natural"="tree"]${a};
+  node["railway"="level_crossing"]${a};
+  node["traffic_calming"]${a};
+  node["highway"~"traffic_signals|crossing|bus_stop"]${a};
+  node["public_transport"]${a};
+  node["amenity"~"hospital|school|fuel|clinic"]${a};
+  node["tourism"~"attraction|viewpoint|museum"]${a};
+  node["historic"]${a};
+  way["tunnel"]${a};
+  way["bridge"]${a};
 );
 out geom;`;
 }
@@ -75,13 +79,13 @@ export function paddockQuery(path: LngLat[], radiusM = 600): string {
   const a = `(around:${Math.round(radiusM)},${aroundList(path)})`;
   return `[out:json][timeout:60];
 (
-  way${a}["amenity"="parking"];
-  way${a}["landuse"~"brownfield|industrial|retail|commercial|construction"];
-  way${a}["leisure"~"park|pitch|stadium"];
-  way${a}["aeroway"];
-  way${a}["building"~"stadium|warehouse|industrial|commercial|retail|civic|public|convention_centre|hangar"];
-  way${a}["amenity"~"hospital|clinic"];
-  node${a}["amenity"~"hospital|clinic"];
+  way["amenity"="parking"]${a};
+  way["landuse"~"brownfield|industrial|retail|commercial|construction"]${a};
+  way["leisure"~"park|pitch|stadium"]${a};
+  way["aeroway"]${a};
+  way["building"~"stadium|warehouse|industrial|commercial|retail|civic|public|convention_centre|hangar"]${a};
+  way["amenity"~"hospital|clinic"]${a};
+  node["amenity"~"hospital|clinic"]${a};
 );
 out geom;`;
 }
@@ -143,5 +147,14 @@ export function tilesToBBoxes(tiles: [number, number][], size: number): BBox[] {
       }
     }
   }
-  return out;
+  // merge vertically adjacent runs with the same x-span into rectangles (fewer Overpass calls:
+  // the public instance only allows ~2 concurrent requests per IP)
+  out.sort((a, b) => a.w - b.w || a.e - b.e || a.s - b.s);
+  const merged: BBox[] = [];
+  for (const b of out) {
+    const last = merged[merged.length - 1];
+    if (last && Math.abs(last.w - b.w) < 1e-9 && Math.abs(last.e - b.e) < 1e-9 && Math.abs(last.n - b.s) < 1e-9) last.n = b.n;
+    else merged.push({ ...b });
+  }
+  return merged;
 }
