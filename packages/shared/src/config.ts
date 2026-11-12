@@ -228,9 +228,13 @@ export const defaultConfig = {
     coverageStepM: 25, // [ASSUMPTION]
     coverageRadiusM: 30, // [VENDOR]
     coverageConcurrency: 6, // [ASSUMPTION]
-    sessionLookupCap: 300, // [ASSUMPTION] Section 15 cost guard
+    sessionLookupCap: 800, // [ASSUMPTION] Section 15 cost guard (a full-lap preload uses up to maxFramesPerLap)
     preloadAhead: 10, // [ASSUMPTION]
     cinematicHopsPerSecond: 5, // [ASSUMPTION] 4-6 hops per second
+    maxFramesPerLap: 250, // [ASSUMPTION] panoramas resolved before a drive starts (cost guard)
+    panoSettleMs: 350, // [ASSUMPTION] extra time for a panorama's imagery to draw after it loads
+    panoMaxWaitMs: 2500, // [ASSUMPTION] give up waiting for a panorama after this long
+    minDwellMs: 250, // [ASSUMPTION] minimum time each panorama stays on screen
     gearBandsKph: [0, 80, 120, 155, 190, 225, 260, 295], // [ASSUMPTION] gear 1..8 lower bounds
   },
 

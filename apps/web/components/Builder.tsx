@@ -370,6 +370,33 @@ export default function Builder({ initial, sharedId }: { initial?: StoredCircuit
     }
   };
 
+  /** Start fresh: clear the circuit, its derived data, undo history and the saved local draft. */
+  const resetAll = () => {
+    if (draft.waypoints.length && !window.confirm("Start a new circuit? This clears the current circuit and its undo history. Saved share links are not affected.")) return;
+    past.current = [];
+    future.current = [];
+    const fresh = emptyDraft();
+    saveLocal(fresh);
+    if (sharedId) {
+      window.location.assign("/");
+      return;
+    }
+    setDraftRaw(fresh);
+    setRoute(null);
+    setResult(null);
+    setFeatures(null);
+    setPaddock(null);
+    setElevation(null);
+    setFeatureError(null);
+    setRouteError(null);
+    setAnalysisError(null);
+    setCursorS(null);
+    setDriving(false);
+    setTab("Analysis");
+    force((x) => x + 1);
+    flash("Started a new circuit. Click the map to place waypoints.");
+  };
+
   const exportGeoJSON = () => {
     if (!result) return;
     const pit = result.pitCandidates[draft.pitCandidateIndex] ?? result.pitCandidates[0];
@@ -436,6 +463,7 @@ export default function Builder({ initial, sharedId }: { initial?: StoredCircuit
           <Btn onClick={share}>Share</Btn>
           <Btn onClick={exportGeoJSON} disabled={!result} title="FIA-style layered GeoJSON">Export</Btn>
           <Btn primary onClick={() => setDriving(true)} disabled={!result || !result.closed}>Drive</Btn>
+          <Btn onClick={resetAll} title="Start a new circuit from scratch">Reset</Btn>
           <Btn onClick={() => {
             const u = units === "km" ? "mi" : "km";
             setUnits(u);

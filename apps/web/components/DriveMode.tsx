@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { defaultConfig, type AnalysisResult, type LngLat } from "@apex/shared";
 import { cumulativeTime, kph, samplePath } from "@apex/engine";
 import { loadGoogle } from "@/lib/googleMaps";
@@ -8,7 +8,17 @@ import { fmtLap, fmtLen, fmtSpeed, type Units } from "@/lib/units";
 import { Btn } from "./ui";
 
 type Mode = "cinematic" | "onboard" | "free";
+type Phase = "init" | "resolving" | "warming" | "ready" | "failed";
+interface Frame {
+  /** index into the playback track points */
+  ti: number;
+  pano: string | null;
+}
 const D = defaultConfig.drive;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Session-only pano-id cache (never persisted: pano IDs are unstable across sessions, SPEC 2.4). */
+const panoIdCache = new Map<string, string | null>();
 
 function gear(v: number): number {
   let g = 1;
@@ -25,22 +35,43 @@ function bearing(a: LngLat, b: LngLat): number {
   return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
 }
 
-/** Street View drive-through (SPEC 11). Pano IDs are kept in memory for this session only. */
+const PANO_OPTS: google.maps.StreetViewPanoramaOptions = {
+  addressControl: false,
+  linksControl: false,
+  panControl: false,
+  enableCloseButton: false,
+  fullscreenControl: false,
+  motionTracking: false,
+  motionTrackingControl: false,
+  showRoadLabels: false,
+  zoomControl: false,
+  clickToGo: false,
+  disableDefaultUI: true,
+};
+
+/**
+ * Street View drive-through (SPEC 11).
+ * 1. Resolve the panorama for every frame of the lap first, behind a loading screen.
+ * 2. Play with two stacked panoramas: the next frame loads in the hidden one and is only swapped in
+ *    once it has drawn, so the screen never goes black between hops.
+ */
 export default function DriveMode({ result, units, googleAvailable, onExit }: { result: AnalysisResult; units: Units; googleAvailable: boolean; onExit: () => void }) {
-  const svEl = useRef<HTMLDivElement>(null);
-  const pano = useRef<google.maps.StreetViewPanorama | null>(null);
+  const bufA = useRef<HTMLDivElement>(null);
+  const bufB = useRef<HTMLDivElement>(null);
+  const panos = useRef<[google.maps.StreetViewPanorama, google.maps.StreetViewPanorama] | null>(null);
   const svc = useRef<google.maps.StreetViewService | null>(null);
-  const panoCache = useRef(new Map<number, string | null>()); // session-only, never persisted
   const [svError, setSvError] = useState<string | null>(null);
+  const [phase, setPhase] = useState<Phase>(googleAvailable ? "init" : "ready");
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const [frames, setFrames] = useState<Frame[]>([]);
+  const [front, setFront] = useState<0 | 1>(0);
   const [playing, setPlaying] = useState(false);
   const [scale, setScale] = useState(1);
   const [mode, setMode] = useState<Mode>("cinematic");
   const [pitOnly, setPitOnly] = useState(false);
   const [t, setT] = useState(0);
   const [noImagery, setNoImagery] = useState(false);
-  const [coverage, setCoverage] = useState<{ flags: boolean[]; done: number; total: number } | null>(null);
-  const lastHop = useRef(0);
-  const lastIdx = useRef(-1);
+  const [capHit, setCapHit] = useState(false);
 
   // playback path: full lap or the pit lane polyline, every 12 m
   const pit = result.pitCandidates[0];
@@ -74,69 +105,201 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
   }, [t, times]);
   const s = idx * track.ds;
 
-  // init Street View
+  // refs read by the async playback loop
+  const idxRef = useRef(idx);
+  idxRef.current = idx;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const frontRef = useRef<0 | 1>(0);
+  const shownRef = useRef(-1);
+
+  const headingAt = (ti: number) => bearing(track.points[ti], track.points[Math.min(track.points.length - 1, ti + 2)] ?? track.points[0]);
+
+  // ---- init Street View: two stacked panoramas
   useEffect(() => {
     if (!googleAvailable) return;
     let disposed = false;
     loadGoogle()
       .then((g) => {
-        if (disposed || !svEl.current) return;
+        if (disposed || !bufA.current || !bufB.current) return;
         svc.current = new g.StreetViewService();
-        pano.current = new g.StreetViewPanorama(svEl.current, { addressControl: false, linksControl: false, panControl: false, enableCloseButton: false, fullscreenControl: false, motionTracking: false, showRoadLabels: false, zoomControl: false });
+        panos.current = [new g.StreetViewPanorama(bufA.current, PANO_OPTS), new g.StreetViewPanorama(bufB.current, PANO_OPTS)];
+        setPhase("resolving");
       })
-      .catch((e) => setSvError(String(e?.message ?? e)));
+      .catch((e) => {
+        setSvError(String(e?.message ?? e));
+        setPhase("ready");
+      });
     return () => {
       disposed = true;
     };
   }, [googleAvailable]);
 
-  const getPano = useCallback(async (i: number): Promise<string | null> => {
-    if (panoCache.current.has(i)) return panoCache.current.get(i)!;
-    if (!svc.current) return null;
-    if (StreetViewCoverage.lookups >= D.sessionLookupCap) return null;
-    StreetViewCoverage.lookups++;
-    const p = track.points[i];
-    try {
-      const r = await svc.current.getPanorama({ location: { lat: p[1], lng: p[0] }, radius: D.coverageRadiusM, sources: [google.maps.StreetViewSource.OUTDOOR], preference: google.maps.StreetViewPreference.NEAREST });
-      const id = r.data.location?.pano ?? null;
-      panoCache.current.set(i, id);
-      return id;
-    } catch {
-      panoCache.current.set(i, null);
-      return null;
-    }
-  }, [track]);
-
-  // per-frame hop (rate-limited: cinematic ~5 hops/s)
-  useEffect(() => {
-    if (!pano.current || idx === lastIdx.current) return;
-    const now = performance.now();
-    const minGap = 1000 / D.cinematicHopsPerSecond;
-    if (playing && now - lastHop.current < minGap) return;
-    lastHop.current = now;
-    lastIdx.current = idx;
-    const i = idx;
-    const heading = bearing(track.points[i], track.points[Math.min(track.points.length - 1, i + 2)] ?? track.points[0]);
-    getPano(i).then((id) => {
-      if (!pano.current) return;
-      if (!id) {
-        setNoImagery(true);
+  /** Show a panorama in a buffer and resolve once its imagery has had time to draw. */
+  const loadInto = (p: google.maps.StreetViewPanorama, id: string, heading: number, copyPovFrom?: google.maps.StreetViewPanorama) =>
+    new Promise<void>((resolve) => {
+      const pov = modeRef.current === "free" && copyPovFrom ? copyPovFrom.getPov() : { heading, pitch: modeRef.current === "onboard" ? -8 : 0 };
+      if (p.getPano() === id) {
+        p.setPov(pov);
+        resolve();
         return;
       }
-      setNoImagery(false);
-      pano.current.setPano(id);
-      if (mode !== "free") pano.current.setPov({ heading, pitch: mode === "onboard" ? -8 : 0 });
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        listener.remove();
+        setTimeout(resolve, D.panoSettleMs);
+      };
+      const listener = p.addListener("status_changed", finish);
+      p.setPano(id);
+      p.setPov(pov);
+      setTimeout(finish, D.panoMaxWaitMs);
     });
-    // look ahead: preload the next panoramas
-    for (let k = 1; k <= D.preloadAhead; k++) {
-      const j = (i + k * Math.max(1, Math.round(scale))) % track.points.length;
-      if (!panoCache.current.has(j)) void getPano(j);
-    }
-  }, [idx, playing, mode, getPano, track, scale]);
 
-  // clock
+  // ---- phase 1: resolve the panorama for every frame of the lap (or pit lane)
   useEffect(() => {
-    if (!playing) return;
+    if (!googleAvailable || !svc.current || phase === "init" || phase === "failed") return;
+    if (phase !== "resolving") return;
+    let cancelled = false;
+    (async () => {
+      const lengthM = track.points.length * track.ds;
+      const stepIdx = Math.max(1, Math.round(Math.max(D.playbackStepM, lengthM / D.maxFramesPerLap) / track.ds));
+      const tis: number[] = [];
+      for (let i = 0; i < track.points.length; i += stepIdx) tis.push(i);
+      setProgress({ done: 0, total: tis.length });
+      const ids: (string | null)[] = new Array(tis.length).fill(null);
+      let next = 0;
+      let done = 0;
+      let hitCap = false;
+      const worker = async () => {
+        while (!cancelled && next < tis.length) {
+          const k = next++;
+          const p = track.points[tis[k]];
+          const key = `${p[0].toFixed(5)},${p[1].toFixed(5)}`;
+          if (panoIdCache.has(key)) ids[k] = panoIdCache.get(key)!;
+          else if (StreetViewCoverage.lookups >= D.sessionLookupCap) hitCap = true;
+          else {
+            StreetViewCoverage.lookups++;
+            try {
+              const r = await svc.current!.getPanorama({ location: { lat: p[1], lng: p[0] }, radius: D.coverageRadiusM, sources: [google.maps.StreetViewSource.OUTDOOR], preference: google.maps.StreetViewPreference.NEAREST });
+              ids[k] = r.data.location?.pano ?? null;
+            } catch {
+              ids[k] = null;
+            }
+            panoIdCache.set(key, ids[k]);
+          }
+          done++;
+          if (done % 4 === 0 || done === tis.length) setProgress({ done, total: tis.length });
+        }
+      };
+      await Promise.all(Array.from({ length: D.coverageConcurrency }, worker));
+      if (cancelled) return;
+      // drop consecutive duplicates: several frames often snap to the same panorama
+      const fr: Frame[] = [];
+      tis.forEach((ti, k) => {
+        const last = fr[fr.length - 1];
+        if (!last || last.pano !== ids[k] || ids[k] === null) fr.push({ ti, pano: ids[k] });
+      });
+      setCapHit(hitCap);
+      setFrames(fr);
+      setPhase("warming");
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [phase, googleAvailable, track]);
+
+  // ---- phase 2: draw the first frame before revealing the drive
+  useEffect(() => {
+    if (phase !== "warming" || !panos.current) return;
+    let cancelled = false;
+    (async () => {
+      const first = frames.find((f) => f.pano);
+      if (!first) {
+        setPhase("failed");
+        return;
+      }
+      const [a, b] = panos.current!;
+      await loadInto(a, first.pano!, headingAt(first.ti));
+      // pre-warm the second buffer with the next frame so the first hop is instant too
+      const second = frames.find((f) => f.pano && f !== first);
+      if (second) await loadInto(b, second.pano!, headingAt(second.ti));
+      if (cancelled) return;
+      frontRef.current = 0;
+      setFront(0);
+      shownRef.current = frames.indexOf(first);
+      setT(times[first.ti] ?? 0);
+      setPhase("ready");
+      setPlaying(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, frames]);
+
+  // ---- playback loop: load the next frame in the hidden buffer, swap only once it has drawn
+  useEffect(() => {
+    if (phase !== "ready" || !panos.current || frames.length === 0) return;
+    let cancelled = false;
+    const frameFor = (ti: number) => {
+      let lo = 0;
+      let hi = frames.length - 1;
+      while (lo < hi) {
+        const m = (lo + hi + 1) >> 1;
+        if (frames[m].ti <= ti) lo = m;
+        else hi = m - 1;
+      }
+      return lo;
+    };
+    (async () => {
+      while (!cancelled) {
+        const target = frameFor(idxRef.current);
+        if (target === shownRef.current) {
+          await sleep(60);
+          continue;
+        }
+        const f = frames[target];
+        if (!f.pano) {
+          setNoImagery(true);
+          shownRef.current = target;
+          await sleep(120);
+          continue;
+        }
+        setNoImagery(false);
+        const back = (1 - frontRef.current) as 0 | 1;
+        const [pa, pb] = panos.current!;
+        const backPano = back === 0 ? pa : pb;
+        const frontPano = back === 0 ? pb : pa;
+        const started = performance.now();
+        await loadInto(backPano, f.pano, headingAt(f.ti), frontPano);
+        if (cancelled) break;
+        frontRef.current = back;
+        setFront(back);
+        shownRef.current = target;
+        const elapsed = performance.now() - started;
+        if (elapsed < D.minDwellMs) await sleep(D.minDwellMs - elapsed);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, frames]);
+
+  // re-point the visible panorama when the view mode changes
+  useEffect(() => {
+    if (phase !== "ready" || !panos.current || mode === "free") return;
+    const f = frames[shownRef.current];
+    if (!f) return;
+    panos.current[frontRef.current].setPov({ heading: headingAt(f.ti), pitch: mode === "onboard" ? -8 : 0 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
+  // ---- clock (only once the drive is ready)
+  useEffect(() => {
+    if (!playing || phase !== "ready") return;
     let raf = 0;
     let prev = performance.now();
     const tick = (now: number) => {
@@ -150,7 +313,7 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, scale, lapT, track.closed]);
+  }, [playing, scale, lapT, track.closed, phase]);
 
   // keyboard: space play/pause, Esc exit
   useEffect(() => {
@@ -165,29 +328,30 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
     return () => window.removeEventListener("keydown", onKey);
   }, [onExit]);
 
-  const runCoverage = async () => {
-    if (!svc.current) return;
-    const pts = samplePath(result.path, result.closed, D.coverageStepM).points;
-    const cov = new StreetViewCoverage(svc.current);
-    setCoverage({ flags: [], done: 0, total: pts.length });
-    const flags = await cov.scan(pts, D.coverageStepM, (done) => setCoverage((c) => (c ? { ...c, done } : c)));
-    setCoverage({ flags, done: pts.length, total: pts.length });
+  const switchPath = (toPit: boolean) => {
+    setPlaying(false);
+    setPitOnly(toPit);
+    setT(0);
+    shownRef.current = -1;
+    setFrames([]);
+    if (googleAvailable && panos.current) setPhase("resolving");
   };
 
-  // HUD values
+  // ---- HUD values
   const vk = kph(track.v[idx] ?? 0);
   const fullS = pitOnly ? 0 : s;
-  const nextCorner = pitOnly ? null : result.geometry.corners.find((c) => c.apexS >= fullS) ?? result.geometry.corners[0];
+  const nextCorner = pitOnly ? null : (result.geometry.corners.find((c) => c.apexS >= fullS) ?? result.geometry.corners[0]);
   const toNext = nextCorner ? (nextCorner.apexS - fullS + result.geometry.lengthM) % result.geometry.lengthM : 0;
   const inCorner = pitOnly ? null : result.geometry.corners.find((c) => (c.entryS <= c.exitS ? fullS >= c.entryS && fullS <= c.exitS : fullS >= c.entryS || fullS <= c.exitS));
   const L = result.geometry.lengthM;
   const sector = pitOnly ? 0 : Math.min(2, Math.floor((fullS / L) * 3));
   const sectorTimes = [0, 1, 2].map((k) => {
-    const i0 = Math.round(((k * L) / 3) / track.ds);
-    const i1 = Math.min(times.length - 1, Math.round((((k + 1) * L) / 3) / track.ds));
+    const i0 = Math.round((k * L) / 3 / track.ds);
+    const i1 = Math.min(times.length - 1, Math.round(((k + 1) * L) / 3 / track.ds));
     return times[i1] - times[i0];
   });
   const inPit = !pitOnly && pit && (pit.lane.s0 <= pit.lane.s1 ? fullS >= pit.entry.sc1 && fullS <= pit.lane.s1 : false);
+  const coverage = frames.length ? frames.filter((f) => f.pano).length / frames.length : null;
 
   // minimap (SVG)
   const mm = useMemo(() => {
@@ -207,48 +371,102 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
     return { d, pitD, tr, w: w * sc + 10, h: h * sc + 10 };
   }, [result, pit]);
   const pos = mm.tr(track.points[idx] ?? result.path[0]);
-  const covFrac = coverage && coverage.flags.length ? coverage.flags.filter(Boolean).length / coverage.flags.length : null;
+
+  const loading = googleAvailable && !svError && phase !== "ready" && phase !== "failed";
+  const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
+  const streetView = googleAvailable && !svError && phase !== "failed";
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black text-white" role="dialog" aria-label="Drive mode">
-      <div className="relative flex-1">
-        {googleAvailable && !svError ? <div ref={svEl} className="absolute inset-0" /> : (
-          <div className="absolute inset-0 flex items-center justify-center bg-zinc-900">
+      <div className="relative flex-1 overflow-hidden">
+        {/* two stacked panoramas (double buffer); the hidden one keeps rendering behind */}
+        {googleAvailable && !svError ? (
+          <>
+            <div ref={bufA} className="absolute inset-0 transition-opacity duration-150" style={{ opacity: front === 0 ? 1 : 0, zIndex: front === 0 ? 2 : 1 }} />
+            <div ref={bufB} className="absolute inset-0 transition-opacity duration-150" style={{ opacity: front === 1 ? 1 : 0, zIndex: front === 1 ? 2 : 1 }} />
+          </>
+        ) : null}
+        {!streetView ? (
+          <div className="absolute inset-0 z-[3] flex items-center justify-center bg-zinc-900">
             <div className="max-w-md p-6 text-center text-sm text-zinc-300">
               <p className="mb-2 text-base font-semibold text-white">Map-only drive</p>
-              <p>{svError ? `Street View failed to load: ${svError}` : "Street View needs a Google Maps browser key (NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY)."} The lap still plays on the minimap with the full HUD.</p>
+              <p>{svError ? `Street View failed to load: ${svError}` : phase === "failed" ? "No Street View imagery was found along this lap." : "Street View needs a Google Maps browser key (NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY)."} The lap still plays on the minimap with the full HUD.</p>
             </div>
           </div>
-        )}
-        {noImagery ? <div className="absolute left-1/2 top-4 -translate-x-1/2 rounded bg-amber-500 px-3 py-1 text-sm font-semibold text-black">No Street View imagery here: skipping the gap</div> : null}
-        <div className="pointer-events-none absolute left-1/2 top-12 -translate-x-1/2 text-center text-[11px] text-zinc-300">Street View hops between discrete panoramas; playback at race speed is never silky.</div>
+        ) : null}
+
+        {/* loading screen: the whole lap is resolved before the drive is shown */}
+        {loading ? (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-zinc-950" role="status" aria-live="polite">
+            <div className="w-full max-w-sm px-6 text-center">
+              <div className="mb-1 text-lg font-bold">
+                <span className="text-[#e10600]">APEX</span> STREETS
+              </div>
+              <p className="mb-4 text-sm text-zinc-400">{pitOnly ? "Loading the pit lane" : "Loading the lap"} in Street View…</p>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={phase === "warming" ? 100 : pct}>
+                <div className="h-full bg-[#e10600] transition-all" style={{ width: `${phase === "warming" ? 100 : pct}%` }} />
+              </div>
+              <p className="mt-2 text-xs tabular-nums text-zinc-500">
+                {phase === "init" ? "Starting Street View" : phase === "resolving" ? `Finding panoramas ${progress.done}/${progress.total}` : "Drawing the first view"}
+              </p>
+              <Btn onClick={onExit} className="mt-6">
+                Cancel
+              </Btn>
+            </div>
+          </div>
+        ) : null}
+
+        {noImagery && phase === "ready" ? <div className="absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded bg-amber-500 px-3 py-1 text-sm font-semibold text-black">No Street View imagery here: skipping the gap</div> : null}
+        {capHit && phase === "ready" ? <div className="absolute left-1/2 top-12 z-10 -translate-x-1/2 rounded bg-zinc-800 px-3 py-1 text-xs">Street View lookup limit for this session reached: some of the lap is map-only.</div> : null}
 
         {/* HUD */}
-        <div className="absolute bottom-4 left-4 rounded-lg bg-black/70 p-3 font-mono backdrop-blur">
-          <div className="text-4xl font-bold tabular-nums">{fmtSpeed(vk, units).replace(/ .*/, "")}<span className="ml-1 text-sm">{units === "mi" ? "mph" : "km/h"}</span></div>
-          <div className="text-sm">Gear {gear(vk)}</div>
-          <div className="mt-1 text-sm">{inCorner ? inCorner.name : nextCorner ? `${nextCorner.name.split(" ")[0]} in ${fmtLen(toNext, units)}` : pitOnly ? `Pit lane ${pit?.speedLimitKph} km/h` : ""}</div>
-          {inPit ? <div className="mt-1 rounded bg-blue-600 px-2 text-xs">Pit entry ({pit!.speedLimitKph} km/h)</div> : null}
-        </div>
-        <div className="absolute right-4 top-4 rounded-lg bg-black/70 p-2 font-mono text-sm backdrop-blur">
-          <div>Lap {fmtLap(t)}</div>
-          {!pitOnly ? sectorTimes.map((st, k) => <div key={k} className={k === sector ? "text-yellow-300" : "text-zinc-400"}>S{k + 1} {st.toFixed(1)} s</div>) : null}
-        </div>
-        <svg className="absolute bottom-4 right-4 rounded-lg bg-black/60" width={mm.w} height={mm.h} aria-label="Minimap">
-          <path d={mm.d} fill="none" stroke="#e5e7eb" strokeWidth={2} />
-          {mm.pitD ? <path d={mm.pitD} fill="none" stroke={inPit || pitOnly ? "#60a5fa" : "#1d4ed8"} strokeWidth={inPit || pitOnly ? 3 : 1.5} /> : null}
-          <circle cx={pos[0]} cy={pos[1]} r={4} fill="#e10600" stroke="#fff" />
-        </svg>
+        {!loading ? (
+          <>
+            <div className="absolute bottom-4 left-4 z-10 rounded-lg bg-black/70 p-3 font-mono backdrop-blur">
+              <div className="text-4xl font-bold tabular-nums">
+                {fmtSpeed(vk, units).replace(/ .*/, "")}
+                <span className="ml-1 text-sm">{units === "mi" ? "mph" : "km/h"}</span>
+              </div>
+              <div className="text-sm">Gear {gear(vk)}</div>
+              <div className="mt-1 text-sm">{inCorner ? inCorner.name : nextCorner ? `${nextCorner.name.split(" ")[0]} in ${fmtLen(toNext, units)}` : pitOnly ? `Pit lane ${pit?.speedLimitKph} km/h` : ""}</div>
+              {inPit ? <div className="mt-1 rounded bg-blue-600 px-2 text-xs">Pit entry ({pit!.speedLimitKph} km/h)</div> : null}
+            </div>
+            <div className="absolute right-4 top-4 z-10 rounded-lg bg-black/70 p-2 font-mono text-sm backdrop-blur">
+              <div>Lap {fmtLap(t)}</div>
+              {!pitOnly
+                ? sectorTimes.map((st, k) => (
+                    <div key={k} className={k === sector ? "text-yellow-300" : "text-zinc-400"}>
+                      S{k + 1} {st.toFixed(1)} s
+                    </div>
+                  ))
+                : null}
+            </div>
+            <svg className="absolute bottom-4 right-4 z-10 rounded-lg bg-black/60" width={mm.w} height={mm.h} aria-label="Minimap">
+              <path d={mm.d} fill="none" stroke="#e5e7eb" strokeWidth={2} />
+              {mm.pitD ? <path d={mm.pitD} fill="none" stroke={inPit || pitOnly ? "#60a5fa" : "#1d4ed8"} strokeWidth={inPit || pitOnly ? 3 : 1.5} /> : null}
+              <circle cx={pos[0]} cy={pos[1]} r={4} fill="#e10600" stroke="#fff" />
+            </svg>
+          </>
+        ) : null}
       </div>
 
       {/* controls */}
-      <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800 bg-zinc-950 p-2 text-sm">
-        <Btn primary onClick={() => setPlaying((p) => !p)}>{playing ? "Pause" : "Play"}</Btn>
-        <input aria-label="Scrub" type="range" min={0} max={lapT} step={0.05} value={t} onChange={(e) => setT(Number(e.target.value))} className="min-w-[8rem] flex-1 accent-red-600" />
+      <div className="z-30 flex flex-wrap items-center gap-2 border-t border-zinc-800 bg-zinc-950 p-2 text-sm">
+        <Btn primary onClick={() => setPlaying((p) => !p)} disabled={loading}>
+          {playing ? "Pause" : "Play"}
+        </Btn>
+        <Btn onClick={() => setT(0)} disabled={loading} title="Back to the start line">
+          Restart
+        </Btn>
+        <input aria-label="Scrub" type="range" min={0} max={lapT} step={0.05} value={t} onChange={(e) => setT(Number(e.target.value))} disabled={loading} className="min-w-[8rem] flex-1 accent-red-600" />
         <label className="flex items-center gap-1">
           Speed
           <select className="rounded bg-zinc-800 px-1 py-1" value={scale} onChange={(e) => setScale(Number(e.target.value))}>
-            {[0.25, 0.5, 1, 2, 4].map((x) => <option key={x} value={x}>{x}x</option>)}
+            {[0.25, 0.5, 1, 2, 4].map((x) => (
+              <option key={x} value={x}>
+                {x}x
+              </option>
+            ))}
           </select>
         </label>
         <label className="flex items-center gap-1">
@@ -262,23 +480,36 @@ export default function DriveMode({ result, units, googleAvailable, onExit }: { 
         {!pitOnly ? (
           <label className="flex items-center gap-1">
             Jump to
-            <select className="rounded bg-zinc-800 px-1 py-1" value="" onChange={(e) => {
-              const c = result.geometry.corners.find((x) => x.number === Number(e.target.value));
-              if (c) setT(times[Math.min(times.length - 1, Math.round(Math.max(0, c.entryS - 150) / track.ds))]);
-            }}>
+            <select
+              className="rounded bg-zinc-800 px-1 py-1"
+              value=""
+              disabled={loading}
+              onChange={(e) => {
+                const c = result.geometry.corners.find((x) => x.number === Number(e.target.value));
+                if (c) setT(times[Math.min(times.length - 1, Math.round(Math.max(0, c.entryS - 150) / track.ds))]);
+              }}
+            >
               <option value="">turn…</option>
-              {result.geometry.corners.map((c) => <option key={c.number} value={c.number!}>T{c.number}</option>)}
+              {result.geometry.corners.map((c) => (
+                <option key={c.number} value={c.number!}>
+                  T{c.number}
+                </option>
+              ))}
             </select>
           </label>
         ) : null}
-        {pit ? <Btn onClick={() => { setPitOnly((p) => !p); setT(0); }}>{pitOnly ? "Drive the lap" : "Drive the pit lane"}</Btn> : null}
-        {googleAvailable && !svError ? (
-          <Btn onClick={runCoverage} disabled={!!coverage && coverage.done < coverage.total} title={`Checks Street View every ${D.coverageStepM} m (session cap ${D.sessionLookupCap} lookups)`}>
-            {coverage ? (coverage.done < coverage.total ? `Scanning ${coverage.done}/${coverage.total}` : `Coverage ${Math.round((covFrac ?? 0) * 100)}%`) : "Scan coverage"}
+        {pit ? (
+          <Btn onClick={() => switchPath(!pitOnly)} disabled={loading}>
+            {pitOnly ? "Drive the lap" : "Drive the pit lane"}
           </Btn>
         ) : null}
-        <span className="text-xs text-zinc-500">Lookups {StreetViewCoverage.lookups}/{D.sessionLookupCap}</span>
-        <Btn onClick={onExit} className="ml-auto">Exit</Btn>
+        {coverage !== null ? <span className="text-xs text-zinc-400">Imagery {Math.round(coverage * 100)}% of {pitOnly ? "pit lane" : "lap"}</span> : null}
+        <span className="text-xs text-zinc-500">
+          Lookups {StreetViewCoverage.lookups}/{D.sessionLookupCap}
+        </span>
+        <Btn onClick={onExit} className="ml-auto">
+          Exit
+        </Btn>
       </div>
     </div>
   );
