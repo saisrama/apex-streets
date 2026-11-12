@@ -17,13 +17,24 @@ export class OsmFeatureProvider implements FeatureProvider {
     const k = this.key(kind, path, radiusM);
     const hit = this.cache.get(k);
     if (hit) return hit;
-    const p = fetch("/api/overpass", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, path: thin(path, 400), radiusM }) }).then(async (res) => {
-      if (!res.ok) {
-        this.cache.delete(k);
-        throw new Error(`OSM ${kind} request failed (${res.status})`);
+    const body = JSON.stringify({ kind, path: thin(path, 400), radiusM });
+    const p = (async () => {
+      let status = 0;
+      // retry with backoff: the public Overpass servers are often busy
+      for (const wait of [0, 4000, 10000, 20000]) {
+        if (wait) await new Promise((r) => setTimeout(r, wait));
+        try {
+          const res = await fetch("/api/overpass", { method: "POST", headers: { "content-type": "application/json" }, body });
+          if (res.ok) return (await res.json()) as OsmFeatures;
+          status = res.status;
+          if (status !== 502 && status !== 504 && status !== 429) break;
+        } catch {
+          status = 0;
+        }
       }
-      return (await res.json()) as OsmFeatures;
-    });
+      this.cache.delete(k);
+      throw new Error(`OpenStreetMap ${kind} data unavailable (${status || "network error"})`);
+    })();
     this.cache.set(k, p);
     return p;
   }

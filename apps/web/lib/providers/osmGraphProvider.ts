@@ -36,8 +36,18 @@ export class OsmGraphProvider implements RoadProvider {
 
   private async fetchBox(b: BBox): Promise<void> {
     const q = `${b.s.toFixed(4)},${b.w.toFixed(4)},${b.n.toFixed(4)},${b.e.toFixed(4)}`;
-    const res = await fetch(`/api/overpass?kind=roads&bbox=${q}`);
-    if (!res.ok) throw new Error(`Road data request failed (${res.status})`);
+    // the public Overpass servers are often busy: retry with backoff before giving up
+    let res: Response | null = null;
+    for (const wait of [0, 3000, 8000, 15000]) {
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      try {
+        res = await fetch(`/api/overpass?kind=roads&bbox=${q}`);
+        if (res.ok || (res.status !== 502 && res.status !== 504 && res.status !== 429)) break;
+      } catch {
+        res = null;
+      }
+    }
+    if (!res || !res.ok) throw new Error(`OpenStreetMap is busy (${res?.status ?? "network error"}). Move a waypoint or try again in a minute.`);
     const data = (await res.json()) as { ways: ParsedWay[] };
     this.graph.addWays(data.ways);
     this.ways.push(...data.ways);
