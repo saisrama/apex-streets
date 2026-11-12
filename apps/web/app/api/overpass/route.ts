@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { corridorRequestSchema } from "@apex/shared";
-import { corridorQuery, paddockQuery, parseOverpass, roadsQuery, type OverpassResponse } from "@apex/osm";
+import { clipToCorridor, corridorQuery, paddockQuery, parseOverpass, roadsQuery, type OverpassResponse } from "@apex/osm";
 import { clientIp, LruCache, rateLimit } from "@/lib/server/cache";
 
 export const runtime = "nodejs";
@@ -64,7 +64,7 @@ export async function POST(req: Request) {
     if (!rateLimit(clientIp(req), 12)) return NextResponse.json({ error: "rate limited" }, { status: 429 });
     try {
       const q = kind === "corridor" ? corridorQuery(path, radiusM) : paddockQuery(path, radiusM);
-      const parsed = parseOverpass(await runOverpass(q));
+      const parsed = clipToCorridor(parseOverpass(await runOverpass(q)), path, radiusM);
       data = { ways: parsed.ways.map(({ id, tags, geometry }) => ({ id, tags, geometry })), nodes: parsed.nodes };
       cache.set(key, data);
     } catch (err) {

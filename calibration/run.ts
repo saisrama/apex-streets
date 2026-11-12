@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { analyse } from "@apex/engine";
-import { corridorQuery, distM, paddockQuery, parseOverpass, RoadGraph, roadsQuery, type OverpassResponse } from "@apex/osm";
+import { clipToCorridor, corridorQuery, distM, paddockQuery, parseOverpass, RoadGraph, roadsQuery, type OverpassResponse } from "@apex/osm";
 import type { AnalysisResult, LngLat, OsmFeatures, OsmWay } from "@apex/shared";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -71,7 +71,7 @@ function bboxOf(points: LngLat[], padDeg: number) {
 /** Chain raceway ways into one loop: walk from the longest way, always taking the straightest unused continuation. */
 function racewayLoop(ways: OsmWay[]): LngLat[] {
   const key = (p: LngLat) => `${p[0].toFixed(7)},${p[1].toFixed(7)}`;
-  const track = ways.filter((w) => w.tags.highway === "raceway" && !["pit_lane", "pitlane"].includes(w.tags.raceway ?? "") && !/pit/i.test(w.tags.name ?? "") && w.tags.area !== "yes");
+  const track = ways.filter((w) => w.tags.highway === "raceway" && !["pit_lane", "pitlane"].includes(w.tags.raceway ?? "") && !/pit/i.test(`${w.tags.name ?? ""} ${w.tags["name:en"] ?? ""}`) && w.tags.area !== "yes");
   const byNode = new Map<string, { w: OsmWay; atStart: boolean }[]>();
   for (const w of track) {
     for (const [p, atStart] of [[w.geometry[0], true], [w.geometry[w.geometry.length - 1], false]] as [LngLat, boolean][]) {
@@ -114,6 +114,9 @@ function racewayLoop(ways: OsmWay[]): LngLat[] {
 async function buildCircuit(ref: Ref): Promise<{ centerline: LngLat[]; features?: OsmFeatures; paddock?: OsmFeatures; note: string }> {
   let centerline: LngLat[];
   let note = "";
+  // the ways used to build the geometry always go to the engine (names, widths, layers),
+  // even when the corridor query is unavailable
+  let baseWays: OsmWay[] = [];
   if (ref.geometry.type === "waypoints") {
     const b = bboxOf(ref.geometry.waypoints, 0.006);
     const roads = parseOverpass(await overpass(`${ref.id}-roads`, roadsQuery(b)));
@@ -122,20 +125,24 @@ async function buildCircuit(ref: Ref): Promise<{ centerline: LngLat[]; features?
     const r = g.route(ref.geometry.waypoints, { closeLoop: true });
     if (!r.ok) note += "some legs failed to route; ";
     centerline = r.polyline;
+    baseWays = roads.ways;
   } else {
     const [w, s, e, n] = ref.geometry.bbox;
     const q = `[out:json][timeout:90];way["highway"="raceway"](${s},${w},${n},${e});out geom;`;
     const data = parseOverpass(await overpass(`${ref.id}-raceway`, q));
     centerline = racewayLoop(data.ways);
+    baseWays = data.ways;
     note += `raceway loop from ${data.ways.length} ways; `;
   }
-  let features: OsmFeatures | undefined;
+  let features: OsmFeatures = clipToCorridor({ ways: baseWays, nodes: [] }, centerline, 120);
   let paddock: OsmFeatures | undefined;
   try {
-    features = parseOverpass(await overpass(`${ref.id}-corridor`, corridorQuery(centerline, 120), 4));
-    paddock = parseOverpass(await overpass(`${ref.id}-paddock`, paddockQuery(centerline, 400), 4));
+    const corr = clipToCorridor(parseOverpass(await overpass(`${ref.id}-corridor`, corridorQuery(centerline, 120), 4)), centerline, 120);
+    features = { ways: [...features.ways, ...corr.ways], nodes: corr.nodes };
+    if (corr.ways.length === 0) note += "corridor query returned no features; ";
+    paddock = clipToCorridor(parseOverpass(await overpass(`${ref.id}-paddock`, paddockQuery(centerline, 400), 4)), centerline, 400);
   } catch {
-    note += "no corridor/paddock features (Overpass unavailable); ";
+    note += "no corridor/paddock features (Overpass unavailable), road tags only; ";
   }
   return { centerline, features, paddock, note };
 }

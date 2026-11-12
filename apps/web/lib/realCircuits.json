@@ -1,1 +1,99 @@
-[]
+[
+  {
+    "name": "Monaco",
+    "total": 64,
+    "grade": "C",
+    "verdict": "Possible with major works",
+    "subscores": {
+      "racing": 53.6,
+      "challenge": 75,
+      "spectacle": 40,
+      "safety": 78.1,
+      "feasibility": 80.3,
+      "pitStart": 45.9,
+      "spectators": 83.3
+    }
+  },
+  {
+    "name": "Baku",
+    "total": 62.6,
+    "grade": "C",
+    "verdict": "Not feasible",
+    "subscores": {
+      "racing": 54.9,
+      "challenge": 32.5,
+      "spectacle": 40,
+      "safety": 73.6,
+      "feasibility": 80.5,
+      "pitStart": 76,
+      "spectators": 83.3
+    }
+  },
+  {
+    "name": "Singapore (Marina Bay)",
+    "total": 64.5,
+    "grade": "C",
+    "verdict": "Not feasible",
+    "subscores": {
+      "racing": 62.6,
+      "challenge": 35,
+      "spectacle": 40,
+      "safety": 75.7,
+      "feasibility": 77.3,
+      "pitStart": 76,
+      "spectators": 83.3
+    }
+  },
+  {
+    "name": "Jeddah",
+    "total": 65.1,
+    "grade": "C",
+    "verdict": "Not feasible",
+    "subscores": {
+      "racing": 62.2,
+      "challenge": 70,
+      "spectacle": 40,
+      "safety": 79.5,
+      "feasibility": 63.7,
+      "pitStart": 59.7,
+      "spectators": 83.3
+    }
+  },
+  {
+    "name": "Las Vegas",
+    "total": 53.8,
+    "grade": "D",
+    "verdict": "Not feasible",
+    "subscores": {
+      "racing": 40,
+      "challenge": 25,
+      "spectacle": 40,
+      "safety": 75.6,
+      "feasibility": 74,
+      "pitStart": 47.1,
+      "spectators": 83.3
+    }
+  },
+  {
+    "name": "Miami",
+    "total": 74.5,
+    "grade": "B",
+    "verdict": "Plausible",
+    "subscores": {
+      "racing": 75.1,
+      "challenge": 75,
+      "spectacle": 40,
+      "safety": 79.7,
+      "feasibility": 89.2,
+      "pitStart": 76,
+      "spectators": 83.3
+    }
+  },
+  {
+    "name": "Melbourne (Albert Park)",
+    "total": null,
+    "grade": null,
+    "verdict": null,
+    "subscores": null
+  }
+]

@@ -169,7 +169,8 @@ export function roadChecks(ctx: FeasCtx, samples: RawSample[], trackIdx: Segment
   for (const x of selfX) {
     const sa = samples.reduce((b, y) => (Math.abs(y.s - x.s0) < Math.abs(b.s - x.s0) ? y : b), samples[0]);
     const sb = samples.reduce((b, y) => (Math.abs(y.s - x.s1) < Math.abs(b.s - x.s1) ? y : b), samples[0]);
-    const grade = ![sa, sb].some((y) => y?.road && ((y.road.tags.bridge && y.road.tags.bridge !== "no") || (y.road.tags.tunnel && y.road.tags.tunnel !== "no")));
+    // grade-separated if either side is tagged bridge, tunnel or a non-zero layer
+    const grade = ![sa, sb].some((y) => y?.road && ((y.road.tags.bridge && y.road.tags.bridge !== "no") || (y.road.tags.tunnel && y.road.tags.tunnel !== "no") || (!!y.road.tags.layer && y.road.tags.layer !== "0")));
     checks.push(
       grade
         ? mkCheck("road.selfCrossing", "road", "red", [[x.s0 - 10, x.s0 + 10], [x.s1 - 10, x.s1 + 10]], "The circuit crosses itself at grade: not feasible.", "high", "derived", { hardFail: true })

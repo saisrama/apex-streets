@@ -38,56 +38,111 @@ export function thinPath(path: LngLat[], maxPoints = 120): LngLat[] {
   return out;
 }
 
-const aroundList = (path: LngLat[]) => thinPath(path).map(([lng, lat]) => `${lat.toFixed(6)},${lng.toFixed(6)}`).join(",");
+const CORRIDOR_TILE_DEG = 0.004; // ~450 m tiles for corridor coverage
+
+/** Tile-aligned bboxes covering every point of `path` padded by `radiusM`. */
+export function corridorBBoxes(path: LngLat[], radiusM: number): BBox[] {
+  const tiles = new Map<string, [number, number]>();
+  const dLat = radiusM / 111_320;
+  for (const [lng, lat] of thinPath(path, 2000)) {
+    const dLng = dLat / Math.max(0.1, Math.cos((lat * Math.PI) / 180));
+    const x0 = Math.floor((lng - dLng) / CORRIDOR_TILE_DEG);
+    const x1 = Math.floor((lng + dLng) / CORRIDOR_TILE_DEG);
+    const y0 = Math.floor((lat - dLat) / CORRIDOR_TILE_DEG);
+    const y1 = Math.floor((lat + dLat) / CORRIDOR_TILE_DEG);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) tiles.set(tileKey(x, y), [x, y]);
+  }
+  return tilesToBBoxes([...tiles.values()], CORRIDOR_TILE_DEG);
+}
+
+const bb = (b: BBox) => `(${b.s.toFixed(6)},${b.w.toFixed(6)},${b.n.toFixed(6)},${b.e.toFixed(6)})`;
+
+function unionQuery(boxes: BBox[], statements: string[]): string {
+  const body = boxes.flatMap((b) => statements.map((st) => `  ${st}${bb(b)};`)).join("\n");
+  return `[out:json][timeout:90];\n(\n${body}\n);\nout geom;`;
+}
+
+const CORRIDOR_STATEMENTS = [
+  'way["highway"]',
+  'way["building"]',
+  'way["railway"]',
+  'way["barrier"]',
+  'way["landuse"]',
+  'way["amenity"~"parking|hospital|school|fuel|clinic"]',
+  'way["leisure"]',
+  'way["natural"~"water|wood|tree_row|coastline"]',
+  'way["waterway"]',
+  'way["tourism"]',
+  'way["historic"]',
+  'node["natural"="tree"]',
+  'node["railway"="level_crossing"]',
+  'node["traffic_calming"]',
+  'node["highway"~"traffic_signals|crossing|bus_stop"]',
+  'node["public_transport"]',
+  'node["amenity"~"hospital|school|fuel|clinic"]',
+  'node["tourism"~"attraction|viewpoint|museum"]',
+  'node["historic"]',
+];
+
+const PADDOCK_STATEMENTS = [
+  'way["amenity"="parking"]',
+  'way["landuse"~"brownfield|industrial|retail|commercial|construction"]',
+  'way["leisure"~"park|pitch|stadium"]',
+  'way["aeroway"]',
+  'way["building"~"stadium|warehouse|industrial|commercial|retail|civic|public|convention_centre|hangar"]',
+  'way["amenity"~"hospital|clinic"]',
+  'node["amenity"~"hospital|clinic"]',
+];
 
 /**
  * Corridor query for feasibility (SPEC 4.3).
- * SPEC-DEVIATION: the spec writes `way(around:...)["tag"]`; the public Overpass servers reject that
- * form for long polylines in practice, so we use the canonical `way["tag"](around:...)` order.
+ * SPEC-DEVIATION: the spec uses `(around:R, polyline)` filters. On the public Overpass servers we
+ * observed polyline `around` queries returning empty results (and timeouts), while bbox queries are
+ * reliable. We query tile-aligned bboxes covering the corridor and clip to R locally with
+ * `clipToCorridor`. Tile alignment also makes responses cacheable.
  */
 export function corridorQuery(path: LngLat[], radiusM = 120): string {
-  const a = `(around:${Math.round(radiusM)},${aroundList(path)})`;
-  return `[out:json][timeout:60];
-(
-  way["highway"]${a};
-  way["building"]${a};
-  way["railway"]${a};
-  way["barrier"]${a};
-  way["landuse"]${a};
-  way["amenity"~"parking|hospital|school|fuel|clinic"]${a};
-  way["leisure"]${a};
-  way["natural"~"water|wood|tree_row|coastline"]${a};
-  way["waterway"]${a};
-  way["tourism"]${a};
-  way["historic"]${a};
-  node["natural"="tree"]${a};
-  node["railway"="level_crossing"]${a};
-  node["traffic_calming"]${a};
-  node["highway"~"traffic_signals|crossing|bus_stop"]${a};
-  node["public_transport"]${a};
-  node["amenity"~"hospital|school|fuel|clinic"]${a};
-  node["tourism"~"attraction|viewpoint|museum"]${a};
-  node["historic"]${a};
-  way["tunnel"]${a};
-  way["bridge"]${a};
-);
-out geom;`;
+  return unionQuery(corridorBBoxes(path, radiusM), CORRIDOR_STATEMENTS);
 }
 
-/** Wider paddock-site query around a pit-lane candidate (SPEC 4.3 / 8.6). */
+/** Wider paddock-site query around a pit-lane candidate (SPEC 4.3 / 8.6). Same bbox approach. */
 export function paddockQuery(path: LngLat[], radiusM = 600): string {
-  const a = `(around:${Math.round(radiusM)},${aroundList(path)})`;
-  return `[out:json][timeout:60];
-(
-  way["amenity"="parking"]${a};
-  way["landuse"~"brownfield|industrial|retail|commercial|construction"]${a};
-  way["leisure"~"park|pitch|stadium"]${a};
-  way["aeroway"]${a};
-  way["building"~"stadium|warehouse|industrial|commercial|retail|civic|public|convention_centre|hangar"]${a};
-  way["amenity"~"hospital|clinic"]${a};
-  node["amenity"~"hospital|clinic"]${a};
-);
-out geom;`;
+  return unionQuery(corridorBBoxes(path, radiusM), PADDOCK_STATEMENTS);
+}
+
+/** Keep features with a vertex within radiusM of the path (or polygons whose bbox contains a path point). */
+export function clipToCorridor<T extends { ways: { geometry: LngLat[] }[]; nodes: { lngLat: LngLat }[] }>(f: T, path: LngLat[], radiusM: number): T {
+  const pts = thinPath(path, 3000);
+  const cell = Math.max(radiusM, 50) / 111_320;
+  const grid = new Map<string, LngLat[]>();
+  for (const p of pts) {
+    const k = `${Math.floor(p[0] / cell)},${Math.floor(p[1] / cell)}`;
+    if (!grid.has(k)) grid.set(k, []);
+    grid.get(k)!.push(p);
+  }
+  const R2 = radiusM * radiusM;
+  const near = (q: LngLat) => {
+    const cx = Math.floor(q[0] / cell);
+    const cy = Math.floor(q[1] / cell);
+    const kx = 111_320 * Math.cos((q[1] * Math.PI) / 180);
+    for (let dx = -3; dx <= 3; dx++)
+      for (let dy = -1; dy <= 1; dy++) {
+        for (const p of grid.get(`${cx + dx},${cy + dy}`) ?? []) {
+          const ex = (p[0] - q[0]) * kx;
+          const ey = (p[1] - q[1]) * 111_320;
+          if (ex * ex + ey * ey <= R2) return true;
+        }
+      }
+    return false;
+  };
+  const wayNear = (g: LngLat[]) => {
+    if (g.some(near)) return true;
+    const xs = g.map((p) => p[0]);
+    const ys = g.map((p) => p[1]);
+    const w = Math.min(...xs), e = Math.max(...xs), s = Math.min(...ys), n = Math.max(...ys);
+    return pts.some(([x, y]) => x >= w && x <= e && y >= s && y <= n);
+  };
+  return { ...f, ways: f.ways.filter((w) => wayNear(w.geometry)), nodes: f.nodes.filter((nd) => near(nd.lngLat)) };
 }
 
 /** Pit-lane tagging: handle both raceway=pit_lane and raceway=pitlane (SPEC 2.4). */

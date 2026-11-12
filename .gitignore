@@ -11,3 +11,6 @@ playwright-report/
 test-results/
 calibration/.cache/
 .claude/
+
+.vercel
+.env*

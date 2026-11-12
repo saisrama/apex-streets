@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LngLat, OsmWay } from "@apex/shared";
-import { distM, parseOverpass, RoadGraph, tilesToBBoxes, isPitLane, corridorQuery } from "../src/index";
+import { clipToCorridor, distM, parseOverpass, RoadGraph, tilesToBBoxes, isPitLane, corridorQuery } from "../src/index";
 
 // A 3x3 block grid of streets 0.002 deg (~220 m) apart near the equator-ish
 const O: LngLat = [77.6, 12.97];
@@ -82,9 +82,21 @@ describe("Overpass helpers", () => {
     const sq = tilesToBBoxes([0, 1, 2].flatMap((x) => [0, 1, 2].map((y) => [x, y] as [number, number])), 0.01);
     expect(sq.length).toBe(1);
   });
-  it("corridor query uses around with lat,lon order", () => {
+  it("corridor query uses tile bboxes (s,w,n,e) and clips locally", () => {
     const q = corridorQuery([[2, 1], [2.001, 1.001]], 120);
-    expect(q).toContain("around:120,1.000000,2.000000");
-    expect(q).toContain('node["railway"="level_crossing"](around:120');
+    expect(q).toMatch(/node\["railway"="level_crossing"\]\(0\.99\d+,1\.99\d+,1\.00\d+,2\.00\d+\);/);
+    const clipped = clipToCorridor(
+      {
+        ways: [
+          { id: 1, tags: {}, geometry: [[2.0005, 1.0005], [2.0006, 1.0006]] as [number, number][] },
+          { id: 2, tags: {}, geometry: [[2.01, 1.01], [2.011, 1.011]] as [number, number][] },
+        ],
+        nodes: [{ id: 3, tags: {}, lngLat: [2.0003, 1.0002] as [number, number] }],
+      },
+      [[2, 1], [2.001, 1.001]],
+      120,
+    );
+    expect(clipped.ways.map((w) => w.id)).toEqual([1]);
+    expect(clipped.nodes.length).toBe(1);
   });
 });
